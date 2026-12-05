@@ -2,6 +2,9 @@
 !/data/raw/.gitkeep
 /data/output/*
 !/data/output/.gitkeep
+/制造企业_审计测试账套_2025年度.xlsx
+fixture_tb_2025.xlsx
+fixture_gl_2025.xlsx
 /docs/cas_raw/*
 !/docs/cas_raw/.gitkeep
 !/docs/cas_raw/README.md

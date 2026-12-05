@@ -48,6 +48,7 @@ class StandardGL:
     debit: Decimal
     credit: Decimal
     aux_name: str
+    is_profit_close: bool = False
 
 
 @dataclass(frozen=True)
@@ -60,7 +61,8 @@ class StandardPriorTB:
 
 
 TB_FIELDS = tuple(field.name for field in fields(StandardTB))
-GL_FIELDS = tuple(field.name for field in fields(StandardGL))
+# Existing source tabs use these seven columns. Profit schedules append the classification.
+GL_FIELDS = tuple(field.name for field in fields(StandardGL)[:-1])
 PRIOR_TB_FIELDS = tuple(field.name for field in fields(StandardPriorTB))
 
 
@@ -174,6 +176,8 @@ def validate(data: StandardData) -> None:
             if type(row.date) is not date or row.date != date_value(row.date):
                 raise ValueError
             if row.voucher_no != text_value(row.voucher_no):
+                raise ValueError
+            if type(row.is_profit_close) is not bool:
                 raise ValueError
             for field in ("summary", "aux_name"):
                 value = getattr(row, field)

@@ -164,6 +164,41 @@ class BatchWorkpaperTest(unittest.TestCase):
                 self.assertEqual([(position, amount) for position, _, amount in layout.issues],
                                  [("Standard_GL / 6001.01", -voucher.credit), ("Standard_GL / 6001.02", voucher.credit)])
 
+    def test_profit_schedule_excludes_closing_and_keeps_sales_returns(self):
+        template = load_blueprints()["6001"]
+        data = demo_data()
+        revenue = next(row for row in data.tb if row.account_code == "6001")
+        revenue = replace(revenue, period_debit=Decimal("100.00"), period_credit=Decimal("100.00"), close_credit=ZERO)
+        headings = "记账日期,凭证号,摘要,科目编码,借方金额,贷方金额,往来单位"
+        entries = (
+            ("2025-01-10,V1,销售,6001,0,100,", "经营"),
+            ("2025-01-20,V2,退货冲减收入,6001,17.50,0,", "经营"),
+            ("2025-01-31,V3,转本年利润,6001,82.50,0,", "损益结转"),
+            ("2025-01-31,V3,转本年利润,4103,0,82.50,", "损益结转"),
+        )
+        for explicit_stage in (False, True):
+            with self.subTest(explicit_stage=explicit_stage), TemporaryDirectory(dir=OUTPUT) as directory:
+                path = Path(directory) / "profit.csv"
+                header = headings + (",业务阶段" if explicit_stage else "")
+                rows = [f"{row},{stage}" if explicit_stage else row for row, stage in entries]
+                path.write_text("\n".join([header, *rows]), encoding="utf-8")
+                imported = Adapter().transform(TB, path)
+                self.assertEqual([row.is_profit_close for row in imported.gl], [False, False, True, True])
+                result = replace(data, tb=(revenue,), gl=imported.gl)
+                with ExcelWriter("openpyxl", template, Path(directory), 30) as writer:
+                    layout = make_filler(writer, Ledger(result), ("6001",)).populate()
+                    self.assertEqual(layout.issues, ())
+                    summary, detail, expected = layout.comparison
+                    self.assertEqual((summary[1], detail[1], expected), ("F7", "O7", Decimal("82.50")))
+                    controls = {check.position: check.expected for check in layout.checks}
+                    self.assertEqual(controls[(summary[0], "D6")], Decimal("17.50"))
+                    self.assertEqual(controls[(summary[0], "E6")], Decimal("100.00"))
+                    self.assertEqual(controls[(detail[0], "C6")], Decimal("82.50"))
+                    self.assertEqual(controls[(detail[0], "D6")], ZERO)
+                    writer.apply()
+                    self.assertIn("$J", writer.book[detail[0]]["C6"].value)
+                    self.assertIsNone(writer.book[summary[0]]["C6"].value)
+
     def test_gl_only_compares_available_grain_when_all_postings_are_at_root(self):
         data = demo_data()
         summary = tuple(replace(row, account_code="6001") if row.account_code.startswith("6001.") else row
@@ -268,7 +303,12 @@ class NativeBatchWorkpaperTest(unittest.TestCase):
                 with closing(load_workbook(path)) as book:
                     actual = formulas(book)
                     self.assertFalse(scan(actual, read_caches(path, actual)))
-                    self.assertIn("SUMIFS", book[blueprints[code].role("summary").name]["C6"].value)
+                    summary = book[blueprints[code].role("summary").name]
+                    if code == "6001":
+                        self.assertIn("SUMIFS", summary["D6"].value)
+                        self.assertIsNone(summary["C6"].value)
+                    else:
+                        self.assertIn("SUMIFS", summary["C6"].value)
                     self.assertEqual(book[REPORT]["B11"].value,
                                      "PASS" if expected_prior else "SKIPPED (未提供上年审定数)")
                     self.assertEqual(book[PRIOR_TB_SHEET].max_row > 1, expected_prior)

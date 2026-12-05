@@ -14,8 +14,10 @@ RAW_TB_FIELDS = (*TB_FIELDS, "account_key")
 WORK_TB_FIELDS = (*RAW_TB_FIELDS, "balance_key", "detail_key")
 RAW_PRIOR_FIELDS = (*PRIOR_TB_FIELDS, "account_key", "balance_key")
 WORK_GL_FIELDS = (*GL_FIELDS, "account_key", "month")
+PROFIT_GL_FIELDS = (*WORK_GL_FIELDS, "is_profit_close", "owner_key")
 AMOUNT_FIELDS = frozenset((*TB_AMOUNT_FIELDS, *PRIOR_AMOUNT_FIELDS, "debit", "credit"))
-TABLE_FORMATS = {**dict.fromkeys(AMOUNT_FIELDS, AMOUNT_FORMAT), "date": "yyyy-mm-dd", "level": "0", "month": "0"}
+TABLE_FORMATS = {**dict.fromkeys(AMOUNT_FIELDS, AMOUNT_FORMAT), "date": "yyyy-mm-dd", "level": "0", "month": "0",
+                 "is_profit_close": "0"}
 
 
 def account_key(code):
@@ -38,16 +40,19 @@ def prior_records(data, ledger):
         yield (*astuple(record), account_key(record.account_code), keys.get(line))
 
 
-def gl_records(data):
+def gl_records(data, ledger, profit_gl):
     for record in data.gl:
-        yield (*astuple(record), account_key(record.account_code), record.date.month)
+        values = (*astuple(record)[:len(GL_FIELDS)], account_key(record.account_code), record.date.month)
+        if profit_gl:
+            values += (int(record.is_profit_close), account_key(ledger.owner(record.account_code)))
+        yield values
 
 
-def raw_tables(data, ledger, detail_keys=None, *, include_gl=True):
+def raw_tables(data, ledger, detail_keys=None, *, include_gl=True, profit_gl=False):
     yield TB_SHEET, WORK_TB_FIELDS, tb_records(data, ledger, detail_keys or {}), len(data.tb)
     yield PRIOR_TB_SHEET, RAW_PRIOR_FIELDS, prior_records(data, ledger), len(data.prior_tb or ())
     if include_gl:
-        yield GL_SHEET, WORK_GL_FIELDS, gl_records(data), len(data.gl)
+        yield GL_SHEET, PROFIT_GL_FIELDS if profit_gl else WORK_GL_FIELDS, gl_records(data, ledger, profit_gl), len(data.gl)
 
 
 def raw_range(sheet, column, length):

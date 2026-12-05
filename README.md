@@ -79,12 +79,14 @@ uv --no-config --no-python-downloads pip compile --universal --python-version 3.
 | 契约 | 字段 |
 | --- | --- |
 | Standard_TB | `account_code`、`account_name`、`level`、`direction`、`open_debit`、`open_credit`、`period_debit`、`period_credit`、`close_debit`、`close_credit`、`aux_name`（可选） |
-| Standard_GL | `date`、`voucher_no`、`summary`、`account_code`、`debit`、`credit`、`aux_name` |
+| Standard_GL | `date`、`voucher_no`、`summary`、`account_code`、`debit`、`credit`、`aux_name`、`is_profit_close`（可选） |
 | Standard_Prior_TB | `account_code`、`account_name`、`prior_audited_debit`、`prior_audited_credit`、`aux_name`（可选） |
 
 金额采用 Decimal 两位小数。示例 Adapter 支持千分位和括号负数，GL 空白借贷侧按导出口径转为零，TB 六列须显式提供。科目、凭证号以文本录入以保留前导零。示例接受同一账套、会计期间和货币单位内带一级与明细层级的 TB。科目层级依据编码前缀识别。目标一级科目需要一条无辅助核算的余额行。明细优先采用末级科目与客商行，源表层级汇总行全部保留在 `Raw_TB`，以源文件同一粒度核对清洗守恒。
 
 审定表 `SUMIFS` 预置于模板，生成时保持公式文本原样，按一级科目从 `Raw_TB` 取值并从 `AJE` 汇总调整。明细从 `{{DATA_START}}` 插行，复制模板样式，写入该行期初、本期借贷和期末滚转公式。增加 AJE 调整金额后，Excel 动态更新审定数。底稿的勾稽报告为当次运行记录。
+
+损益原型按经营借贷净额列报本期发生额，保留销售退回和红冲。客户 Adapter 可通过 `is_profit_close` 标记已经核实的损益结转分录。`demo_kingdee` 读取可选的「业务阶段」，旧版合成文件则依据完整平衡凭证中的 `4103` 与 `6` 类科目配对识别。全量序时账仍按借贷分别核对余额表。损益的上年发生额及同比需要单独的可比上年发生额数据，当前输入契约只提供上年期末余额。
 
 | 门禁 | 验收内容 |
 | --- | --- |

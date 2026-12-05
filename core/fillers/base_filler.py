@@ -56,6 +56,7 @@ def sheet_ref(sheet, cell):
 
 class BaseFiller(ABC):
     comparison_column = 5  # 本期未审数
+    profit_gl = False
 
     def __init__(self, writer, ledger, codes, normal_balance):
         self.writer = writer
@@ -189,7 +190,7 @@ class BaseFiller(ABC):
     def populate(self):
         summary = self.fill_summary()
         detail = self.fill_detail()
-        for sheet, fields, rows, count in raw_tables(self.data, self.ledger, self.detail_keys):
+        for sheet, fields, rows, count in raw_tables(self.data, self.ledger, self.detail_keys, profit_gl=self.profit_gl):
             self.writer.table(sheet, fields, rows, count, TABLE_FORMATS)
         issues = (*self.issues, *self.ledger.grain_issues(set(self.codes)))
         return SubjectLayout(frozenset(self.writer.generated), tuple(self.checks), issues,

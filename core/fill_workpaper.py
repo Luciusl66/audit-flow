@@ -98,6 +98,8 @@ def table_values(name, records, data):
         if name == TB_SHEET:
             # The hidden text key keeps codes such as 001 and 1 distinct in SUMIFS.
             values += (f"{ACCOUNT_KEY_PREFIX}{record.account_code}",)
+        elif name == GL_SHEET:
+            values = values[:len(GL_FIELDS)]
         yield values
 
 
