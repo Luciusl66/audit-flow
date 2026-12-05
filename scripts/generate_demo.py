@@ -228,17 +228,11 @@ def batch_template(path, config):
             position = cell_range(cell)
             anchor(book, key, sheet, f"${get_column_letter(position.min_col)}${position.min_row}")
         for col, field in enumerate(labels, 1):
-            if field in {"account_key", "balance_key", "detail_key", "month", "is_profit_close", "owner_key"}:
+            if field in {"account_key", "balance_key", "detail_key", "month"}:
                 sheet.column_dimensions[get_column_letter(col)].hidden = True
         if spec.get("role") == "summary":
-            if config["archetype"] == "gl_monthly_pivot":
-                sheet["A3"] = "发生额口径"
-                sheet["B3"] = "按经营净发生额填列。上年发生额需单独提供。"
-            else:
-                sheet["A3"] = "上年审定数"
-                sheet["B3"] = '=IF(COUNTA(Raw_Prior_TB!$A:$A)>1,"已提供","未提供")'
-        if spec.get("role") == "detail" and config["archetype"] == "gl_monthly_pivot":
-            sheet["A3"] = "按经营净发生额填列，剔除损益结转分录。"
+            sheet["A3"] = "上年审定数"
+            sheet["B3"] = '=IF(COUNTA(Raw_Prior_TB!$A:$A)>1,"已提供","未提供")'
         if name == AJE:
             sheet["A3"] = "按审定表口径填入已复核调整。正数增加审定数。"
             area = cell_range(spec["data"])

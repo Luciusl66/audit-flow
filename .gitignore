@@ -2,6 +2,7 @@
 !/data/raw/.gitkeep
 /data/output/*
 !/data/output/.gitkeep
+/generate_audit_fixture.py
 /制造企业_审计测试账套_2025年度.xlsx
 fixture_tb_2025.xlsx
 fixture_gl_2025.xlsx
