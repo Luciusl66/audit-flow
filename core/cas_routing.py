@@ -31,6 +31,15 @@ class CasRoute:
     soft_refs: tuple[Path, ...]
     unmatched_codes: tuple[str, ...]
     named_codes: frozenset[str] = frozenset()
+    module_scopes: tuple[tuple[Path, tuple[str, ...]], ...] = ()
+
+
+@dataclass(frozen=True)
+class RoutedModule:
+    cas_no: int
+    status: str
+    rules: tuple[dict, ...]
+    scope_codes: tuple[str, ...]
 
 
 def routed_file(root, relative, directory, suffix):
@@ -77,32 +86,43 @@ def route_cas(account_codes, *, account_names=None, project_root=ROOT):
                 or not isinstance(accounts, dict) or not isinstance(named_accounts, dict)
                 or not isinstance(global_route, dict)):
             raise ValueError
-        selected = [global_route]
+        selected = [(None, global_route)]
         unmatched = []
         named_codes = frozenset(code for code, name in confirmed_names.items() if name in named_accounts)
         for code in dict.fromkeys(account_code(value) for value in account_codes):
             candidates = account_hierarchy(code)
             named_code = next((candidate for candidate in candidates if candidate in named_codes), None)
             if named_code is not None:
-                selected.append(named_accounts[confirmed_names[named_code]])
+                selected.append((code, named_accounts[confirmed_names[named_code]]))
                 continue
             key = next((candidate for candidate in candidates if candidate in accounts), None)
             if key is None:
                 unmatched.append(code)
             else:
-                selected.append(accounts[key])
+                selected.append((code, accounts[key]))
 
         def files(field, directory, suffix):
-            paths = []
-            for route in selected:
+            paths, scopes = {}, {}
+            for code, route in selected:
                 entries = route[field]
                 if not isinstance(entries, list):
                     raise ValueError
-                paths.extend(routed_file(root, entry, directory, suffix) for entry in entries)
-            return tuple(dict.fromkeys(paths))
+                for entry in entries:
+                    # Many detail codes can route to the same files. Validate
+                    # each path just once, and keep global routes ledger-wide.
+                    if entry not in paths:
+                        paths[entry] = routed_file(root, entry, directory, suffix)
+                    path = paths[entry]
+                    if code is None:
+                        scopes[path] = None
+                    elif (targets := scopes.setdefault(path, [])) is not None:
+                        targets.append(code)
+            return scopes
 
-        return CasRoute(files("hard_rules", "rules/cas", ".yaml"),
-                        files("soft_refs", "references/cas", ".md"), tuple(unmatched), named_codes)
+        modules = files("hard_rules", "rules/cas", ".yaml")
+        refs = files("soft_refs", "references/cas", ".md")
+        return CasRoute(tuple(modules), tuple(refs), tuple(unmatched), named_codes,
+                        tuple((path, tuple(dict.fromkeys(codes or ()))) for path, codes in modules.items()))
     except (OSError, RuntimeError, YAMLError, KeyError, TypeError, ValueError):
         raise AuditError("CAS 路由配置无效。请核对科目编码和项目内规则或卡片路径。") from None
 
@@ -208,9 +228,10 @@ def verify_rule(rule, cas_no):
             raise ValueError
 
 
-def load_routed_rules(route):
-    """Skip stub modules and reject invalid or unimplemented executable rules."""
-    definitions = {}
+def load_routed_modules(route):
+    """Validate selected modules once, retaining manual-only scopes for reporting."""
+    modules, rule_ids = [], set()
+    scopes = dict(route.module_scopes)
     try:
         for path in route.hard_rules:
             module = yaml_mapping(path)
@@ -220,16 +241,21 @@ def load_routed_rules(route):
                     or type(cas_no) is not int or not 0 <= cas_no <= 42
                     or not module["name"].strip() or not isinstance(rules, list)):
                 raise ValueError
-            if module["status"] == "stub" and not rules:
-                continue
-            if module["status"] != "distilled":
+            status = module["status"]
+            if status != "distilled" and not (status == "stub" and not rules):
                 raise ValueError
             for rule in rules:
                 verify_rule(rule, cas_no)
                 rule_id = rule["rule_id"]
-                if rule_id in definitions:
+                if rule_id in rule_ids:
                     raise ValueError
-                definitions[rule_id] = rule
+                rule_ids.add(rule_id)
+            modules.append(RoutedModule(cas_no, status, tuple(rules), scopes.get(path, ())))
     except (OSError, YAMLError, AttributeError, KeyError, TypeError, ValueError, re.error):
         raise AuditError("CAS 规则模块无效，或包含尚未接入执行的算子。") from None
-    return definitions
+    return tuple(modules)
+
+
+def load_routed_rules(route):
+    """Return just the executable definitions for callers using the original API."""
+    return {rule["rule_id"]: rule for module in load_routed_modules(route) for rule in module.rules}

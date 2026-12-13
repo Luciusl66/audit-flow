@@ -79,6 +79,14 @@ class CasCheckerTest(unittest.TestCase):
                            "1122", account_pairs={"1231": ("1122",)})
         self.assertEqual(exact, ())
 
+    def test_partial_allowance_base_does_not_support_an_excess_conclusion(self):
+        rows = (row("1231", "准备", credit="50"), row("1122", "应收账款", debit="10"))
+        _, findings = scan_tb(rows, "1122", account_pairs={"1231": ("1121", "1122")})
+        finding, = findings
+        self.assertIn("未取得全部", finding.detail)
+        self.assertIsNone(finding.gross)
+        self.assertFalse(finding.debit or finding.credit)
+
     def test_demo_adapter_reports_allowance_without_confirmed_mapping(self):
         adapter = Adapter()
         data = (row("1122", "应收账款", debit="100"), row("1231", "坏账准备", credit="50"))

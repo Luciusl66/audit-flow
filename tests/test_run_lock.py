@@ -130,7 +130,7 @@ class RunLockTest(unittest.TestCase):
         ):
             with self.subTest(name=name), run_lock(self.output / name, "busy"):
                 with (patch("run.store", return_value=self.output),
-                      patch("run.workpaper_writer") as legacy, patch("run.ExcelWriter") as batch,
+                      patch("core.pipeline.subjects.workpaper_writer") as legacy, patch("core.pipeline.subjects.ExcelWriter") as batch,
                       redirect_stdout(StringIO()) as stdout, redirect_stderr(StringIO()) as stderr):
                     self.assertEqual(main([*ARGS, *options]), 2)
                 self.assertEqual(stdout.getvalue().strip(), "FAILED")

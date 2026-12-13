@@ -33,7 +33,8 @@ class CasCliTest(unittest.TestCase):
         detail = {
             "C6": 600, "D6": 500, "E6": 125, "F6": 975,
             "C7": 400, "D7": 300, "E7": 25, "F7": 675,
-            "C8": -50, "D8": 350, "E8": 0, "F8": 300, "F9": 1950,
+            "C8": -50, "D8": 350, "E8": 0, "F8": 300,
+            "C9": 950, "D9": 1150, "E9": 150, "F9": 1950,
         }
         caches = {(name, cell): Cache("n", str(value))
                   for name, values in ((SUMMARY, summary), (DETAIL, detail)) for cell, value in values.items()}
@@ -41,7 +42,7 @@ class CasCliTest(unittest.TestCase):
 
     def run_workpaper(self, *options):
         with (patch("run.store", return_value=self.output),
-              patch("run.recalculate", return_value=self.calculation),
+              patch("core.pipeline.calculation.recalculate", return_value=self.calculation),
               redirect_stdout(StringIO()) as stdout, redirect_stderr(StringIO()) as stderr):
             status = main([*self.args, "--out", "workpaper.xlsx", *options])
         self.assertEqual(status, 0, stderr.getvalue())
@@ -62,7 +63,7 @@ class CasCliTest(unittest.TestCase):
     def test_routed_report_includes_findings_with_explicit_context(self):
         names = self.output / "names.json"
         names.write_text('{" 1122 ": " 应收账款 "}', encoding="utf-8-sig")
-        with (patch("run.scan_routed", wraps=scan_routed) as scanner,
+        with (patch("core.pipeline.runner.scan_routed", wraps=scan_routed) as scanner,
               closing(self.run_workpaper("--cas-routed", "--complete-vouchers", "--period-closed",
                                          "--currency-closed", "--account-names", str(names))) as book):
             codes = scanner.call_args.args[1]
@@ -83,7 +84,8 @@ class CasCliTest(unittest.TestCase):
             self.assertEqual(sheet["B3"].value, 0)
             self.assertEqual(sheet["A6"].value, "已执行的规则未命中异常。")
             self.assertEqual(sheet["A8"].value, "待核规则")
-            self.assertEqual({cell.value for cell in sheet["A"][8:]}, {VOUCHER_RULE, PNL_RULE, ALLOWANCE_RULE})
+            self.assertEqual({cell.value for cell in sheet["A"][8:11]}, {VOUCHER_RULE, PNL_RULE, ALLOWANCE_RULE})
+            self.assertEqual(sheet["A13"].value, "待人工复核范围")
             self.assertIn("待数据持有人复核", sheet["C9"].value)
             self.assertEqual(sheet.auto_filter.ref, "A5:K5")
 
@@ -97,7 +99,7 @@ class CasCliTest(unittest.TestCase):
         ):
             with self.subTest(payload=payload):
                 names.write_text(payload, encoding="utf-8")
-                with (patch("run.recalculate") as recalculate,
+                with (patch("core.pipeline.calculation.recalculate") as recalculate,
                       redirect_stdout(StringIO()) as stdout, redirect_stderr(StringIO()) as stderr):
                     status = main([*self.args, "--cas-routed", "--account-names", str(names)])
                 self.assertEqual(status, 2)

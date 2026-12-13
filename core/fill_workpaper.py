@@ -15,12 +15,12 @@ from openpyxl.workbook.properties import CalcProperties
 from openpyxl.worksheet.cell_range import CellRange
 
 from core.accounts import Ledger, leaf_rows
-from core.blueprint import formula_signature, load_blueprint
+from core.blueprint import load_blueprint
 from core.excel_writer import (
-    check_template, excel_literal, insertion_requires_native, literal, reject_merged_writes, require_excel_writer,
-    run_excel_writer,
+    check_template, excel_literal, finish_openpyxl, insertion_requires_native, literal, reject_merged_writes,
+    require_excel_writer, run_excel_writer, same_workbook_formulas,
 )
-from core.recalc import formulas, write_caches
+from core.recalc import equivalent_formula, formulas
 from core.schema import AuditError, GL_FIELDS, GL_SHEET, PRIOR_TB_SHEET, TB_SHEET
 from core.workpaper_data import ACCOUNT_KEY_PREFIX, AJE, AMOUNT_FIELDS, AMOUNT_FORMAT, RAW_PRIOR_FIELDS, RAW_TB_FIELDS, TABLE_FORMATS, prior_records
 
@@ -274,6 +274,16 @@ class WorkbookWriter(ABC):
     def finish(self, calculation):
         """Finish the report sheets and return the validated output path."""
 
+    def check_detail_formulas(self, data, coverage):
+        def check_row(row, values):
+            for column, expected in zip("CDEF", values, strict=True):
+                if not equivalent_formula(expected, self.actual.get((DETAIL, f"{column}{row}"))):
+                    raise AuditError("写入后的明细公式与底稿蓝图不一致。")
+
+        for index, values in enumerate(detail_values(data, coverage, self.layout), self.layout.detail_start):
+            check_row(index, values[2:])
+        check_row(self.layout.detail_total, total_formulas(self.layout))
+
     def close(self):
         if self.book is not None:
             self.book.close()
@@ -283,18 +293,14 @@ class OpenpyxlWriter(WorkbookWriter):
     def populate(self, data, coverage, ar_account):
         self.book, self.layout = build(self.blueprint.template, data, coverage, ar_account, blueprint=self.blueprint)
         self.frozen = self.blueprint.frozen_formulas(self.book)
-        actual = formulas(self.book)
+        self.actual = formulas(self.book)
+        self.check_detail_formulas(data, coverage)
         self.book.save(self.stage)
-        return self.layout, actual
+        return self.layout, self.actual
 
     def finish(self, calculation):
         validate_written_book(self.book, self.blueprint, self.layout, self.frozen)
-        self.book.save(self.stage)
-        if not calculation.caches:
-            return self.stage
-        final = self.scratch / "cached.xlsx"
-        write_caches(self.stage, final, calculation.caches)
-        return final
+        return finish_openpyxl(self.book, self.stage, self.actual, calculation.caches)
 
 
 class XlwingsWriter(WorkbookWriter):
@@ -319,17 +325,10 @@ class XlwingsWriter(WorkbookWriter):
         finally:
             payload.unlink()
         self.actual = self.inspect(self.stage, source="template")
-        rows = (values[2:] for values in detail_values(data, coverage, self.layout))
-        for index, values in enumerate(rows, self.layout.detail_start):
-            self.check_detail_formulas(index, values)
-        self.check_detail_formulas(self.layout.detail_total, total_formulas(self.layout))
+        self.check_detail_formulas(data, coverage)
         self.book = Workbook()
         self.book.remove(self.book.active)
         return self.layout, self.actual
-
-    def check_detail_formulas(self, row, values):
-        if any(self.actual.get((DETAIL, f"{column}{row}")) != value for column, value in zip("CDEF", values, strict=True)):
-            raise AuditError("Excel 原生写入后的明细公式与底稿蓝图不一致。")
 
     def finish(self, calculation):
         self.blueprint.validate(self.book, source="report")
@@ -338,10 +337,7 @@ class XlwingsWriter(WorkbookWriter):
         final = self.scratch / "excel.xlsx"
         sheet_order = tuple(spec.name for spec in self.blueprint.sheets)
         run_excel_writer("attach_reports", self.stage, reports, final, self.timeout, sheet_order)
-        written = self.inspect(final)
-        if written.keys() != self.actual.keys() or any(
-            formula_signature(value) != formula_signature(self.actual[key]) for key, value in written.items()
-        ):
+        if not same_workbook_formulas(self.actual, self.inspect(final)):
             raise AuditError("整理报告工作表后，Excel 原生底稿的公式位置或内容发生变化。")
         return final
 

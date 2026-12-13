@@ -14,7 +14,7 @@ from xml.etree.ElementTree import SubElement, register_namespace, tostring
 from zipfile import BadZipFile, ZipFile
 from zlib import error as CompressionError
 
-from defusedxml.ElementTree import fromstring
+from defusedxml.ElementTree import DefusedXMLParser, fromstring, parse
 from openpyxl.formula.tokenizer import Tokenizer, TokenizerError
 from openpyxl.formula.translate import Translator, TranslatorError
 from openpyxl.worksheet.cell_range import CellRange
@@ -62,6 +62,16 @@ class FormulaMismatch(Exception):
     """The recalculated formula could not be matched to the original formula."""
 
 
+class _NoFormulas:
+    """XML parser target for raw sheets. Avoid constructing a tree for the full ledger."""
+
+    formula_tag = tag("f")
+
+    def start(self, name, attributes):
+        if name == self.formula_tag:
+            raise FormulaMismatch
+
+
 def sheet_parts(archive):
     workbook = fromstring(archive.read("xl/workbook.xml"))
     links = fromstring(archive.read("xl/_rels/workbook.xml.rels"))
@@ -97,6 +107,16 @@ def formula_tokens(expression):
         yield token.type, token.subtype, value
 
 
+def equivalent_formula(expected, actual):
+    """Allow Office's sheet quoting and function casing without changing literals or references."""
+    if not isinstance(expected, str) or not isinstance(actual, str):
+        return False
+    try:
+        return expected == actual or tuple(formula_tokens(expected)) == tuple(formula_tokens(actual))
+    except (ValueError, TokenizerError):
+        return False
+
+
 def same_formula(expected, saved, address, shared):
     kind = saved.get("t", "normal")
     if isinstance(expected, DataTableFormula):
@@ -123,17 +143,25 @@ def same_formula(expected, saved, address, shared):
             actual = f"={saved.text}"
         else:
             return False
-        return expected == actual or tuple(formula_tokens(expected)) == tuple(formula_tokens(actual))
+        return equivalent_formula(expected, actual)
     except (KeyError, ValueError, TokenizerError, TranslatorError):
         return False
 
 
-def read_caches(path, expected):
+def read_caches(path, expected, *, require_exact=False):
+    """Read matching caches. A finished workbook must also retain the entire formula set."""
     caches = {}
+    observed = set()
     with ZipFile(path) as archive:
         parts = sheet_parts(archive)
-        for name in {key[0] for key in expected} & parts.keys():
-            root = fromstring(archive.read(parts[name]))
+        expected_sheets = {key[0] for key in expected}
+        for name, part in parts.items():
+            if name not in expected_sheets:
+                if require_exact:
+                    with archive.open(part) as stream:
+                        parse(stream, parser=DefusedXMLParser(target=_NoFormulas()))
+                continue
+            root = fromstring(archive.read(part))
             shared = {}
             for cell in root.iter(tag("c")):
                 formula = cell.find(tag("f"))
@@ -146,7 +174,13 @@ def read_caches(path, expected):
             for cell in root.iter(tag("c")):
                 key = (name, cell.get("r"))
                 formula = cell.find(tag("f"))
-                if key not in expected or formula is None:
+                if formula is None:
+                    continue
+                if require_exact:
+                    if key not in expected or key in observed:
+                        raise FormulaMismatch
+                    observed.add(key)
+                if key not in expected:
                     continue
                 if not same_formula(expected[key], formula, key[1], shared):
                     raise FormulaMismatch
@@ -155,6 +189,8 @@ def read_caches(path, expected):
                 if value is not None and kind in {"n", "str", "b", "e"}:
                     if value.text is not None or kind == "str":
                         caches[key] = Cache(kind, value.text or "")
+    if require_exact and observed != expected.keys():
+        raise FormulaMismatch
     return caches
 
 

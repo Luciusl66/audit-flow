@@ -24,7 +24,7 @@ from openpyxl.workbook.properties import CalcProperties
 from openpyxl.worksheet.cell_range import CellRange
 
 from core.blueprint import SheetBlueprint, formula_signature
-from core.recalc import formulas as workbook_formulas, write_caches
+from core.recalc import FormulaMismatch, equivalent_formula, formulas as workbook_formulas, read_caches, write_caches
 from core.schema import AuditError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -90,6 +90,36 @@ def check_template(path):
                 relationships = fromstring(archive.read(name))
                 if any(rel.get("TargetMode", "").lower() == "external" for rel in relationships):
                     raise AuditError("模板包含外部关系。")
+
+
+def same_workbook_formulas(expected, actual):
+    if expected.keys() != actual.keys():
+        return False
+    return all(
+        equivalent_formula(value, actual[key]) if isinstance(value, str)
+        else formula_signature(value) == formula_signature(actual[key])
+        for key, value in expected.items()
+    )
+
+
+def verify_saved_workbook(path, expected, caches):
+    """Check the actual XLSX after copying caches, including partial caches on review files."""
+    try:
+        saved = read_caches(path, expected, require_exact=True)
+    except FormulaMismatch:
+        raise AuditError("最终工作簿的公式位置或内容与重算前不一致。") from None
+    if saved != caches:
+        raise AuditError("最终工作簿的公式缓存与重算结果不一致。")
+
+
+def finish_openpyxl(book, stage, expected, caches):
+    book.save(stage)
+    final = stage
+    if caches:
+        final = stage.with_name("cached.xlsx")
+        write_caches(stage, final, caches)
+    verify_saved_workbook(final, expected, caches)
+    return final
 
 
 def reject_merged_writes(sheet, area):
@@ -285,6 +315,8 @@ class ExcelWriter:
         actual = workbook_formulas(book)
         if not self.generated.keys() <= actual.keys():
             raise AuditError("写入后的工作簿缺少预期动态公式。")
+        if any(not equivalent_formula(expected, actual[key]) for key, expected in self.generated.items()):
+            raise AuditError("写入后的动态公式与底稿写入计划不一致。")
         return actual
 
     def apply(self):
@@ -323,22 +355,17 @@ class ExcelWriter:
 
     def finish(self, calculation):
         if self.engine == "openpyxl":
-            if self.validate_written(self.book) != self.actual:
+            if not same_workbook_formulas(self.actual, self.validate_written(self.book)):
                 raise AuditError("整理报告工作表后，底稿公式发生变化。")
-            self.book.save(self.stage)
-            if not calculation.caches:
-                return self.stage
-            final = self.scratch / "cached.xlsx"
-            write_caches(self.stage, final, calculation.caches)
-        else:
-            self.blueprint.validate(self.book, source="report")
-            reports = self.scratch / "reports.xlsx"
-            self.book.save(reports)
-            final = self.scratch / "excel.xlsx"
-            run_excel_writer("attach_reports", self.stage, reports, final, self.timeout,
-                             tuple(spec.name for spec in self.blueprint.sheets))
-            if self.inspect(final) != self.actual:
-                raise AuditError("整理报告工作表后，Excel 原生底稿的公式发生变化。")
+            return finish_openpyxl(self.book, self.stage, self.actual, calculation.caches)
+        self.blueprint.validate(self.book, source="report")
+        reports = self.scratch / "reports.xlsx"
+        self.book.save(reports)
+        final = self.scratch / "excel.xlsx"
+        run_excel_writer("attach_reports", self.stage, reports, final, self.timeout,
+                         tuple(spec.name for spec in self.blueprint.sheets))
+        if not same_workbook_formulas(self.actual, self.inspect(final)):
+            raise AuditError("整理报告工作表后，Excel 原生底稿的公式发生变化。")
         return final
 
 

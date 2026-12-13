@@ -8,6 +8,7 @@ from openpyxl.utils import coordinate_to_tuple, get_column_letter, quote_sheetna
 
 from core.accounts import amount_sides, net_sides
 from core.schema import PRIOR_AMOUNT_FIELDS, TB_SHEET, ZERO, AuditError
+from core.validation import turnover_issues
 from core.workpaper_data import (
     ACCOUNT_KEY_PREFIX, AJE, TABLE_FORMATS, prior_lookup, raw_tables, sum_by_key,
 )
@@ -192,7 +193,7 @@ class BaseFiller(ABC):
         detail = self.fill_detail()
         for sheet, fields, rows, count in raw_tables(self.data, self.ledger, self.detail_keys, profit_gl=self.profit_gl):
             self.writer.table(sheet, fields, rows, count, TABLE_FORMATS)
-        issues = (*self.issues, *self.ledger.grain_issues(set(self.codes)))
+        issues = (*self.issues, *turnover_issues(self.ledger, self.codes), *self.ledger.grain_issues(set(self.codes)))
         return SubjectLayout(frozenset(self.writer.generated), tuple(self.checks), issues,
                              (summary.position(self.comparison_column, summary.total), detail,
                               self.comparison_amount()), self.counterparty_groups)

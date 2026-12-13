@@ -59,6 +59,8 @@ def classify_legacy_gl(records):
 class Adapter(BaseAdapter):
     ar_account = "1122"
     tb_columns = TB_COLUMNS
+    gl_columns = GL_COLUMNS
+    blank_gl_amounts_are_zero = True
     # In this synthetic chart, 1231 covers trade receivables (1122) only. For a real
     # chart, use a mapping such as {"1231": ("1122",)} after the data owner confirms the scope.
     cas_allowance_pairs = {}
@@ -86,7 +88,7 @@ class Adapter(BaseAdapter):
             selected = mapped_rows(rows, self.tb_columns, "TB", self.tb_source.header_row)
             tb = tuple(StandardTB(**row) for row in convert_rows(selected, tb_types, "TB"))
         with source_rows(gl_path, self.gl_source) as rows:
-            selected = mapped_rows(rows, {**GL_COLUMNS, "is_profit_close": "业务阶段"}, "GL",
+            selected = mapped_rows(rows, {**self.gl_columns, "is_profit_close": "业务阶段"}, "GL",
                                    self.gl_source.header_row, optional_fields=("is_profit_close",))
             normalized = convert_rows(selected, gl_types, "GL")
             first = next(normalized, None)

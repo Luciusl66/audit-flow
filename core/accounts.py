@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
+from functools import cached_property
 
 from core.schema import PRIOR_AMOUNT_FIELDS, PRIOR_TB_SHEET, TB_AMOUNT_FIELDS, TB_SHEET, ZERO
 
@@ -126,6 +127,18 @@ class Ledger:
             if ancestor in self.owners:
                 return self.owners[ancestor]
         return self.prior_owners.get(code, code)
+
+    @cached_property
+    def gl_by_root(self):
+        """Index references once, keeping the original GL order for source sheets."""
+        grouped = defaultdict(list)
+        for row in self.data.gl:
+            grouped[self.owner(row.account_code)].append(row)
+        return dict(grouped)
+
+    def gl_rows(self, roots):
+        for root in roots:
+            yield from self.gl_by_root.get(root, ())
 
     def name(self, code):
         if code in self.by_code:

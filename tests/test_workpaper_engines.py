@@ -102,8 +102,8 @@ class BlueprintTest(unittest.TestCase):
         for renderer, message in ((extra_sheet, "工作表清单或顺序"), (out_of_scope, "报告写入超出")):
             with self.subTest(renderer=renderer.__name__), TemporaryDirectory(dir=OUTPUT) as directory:
                 self.output = Path(directory)
-                with (patch("run.write_report", side_effect=renderer),
-                      patch("run.recalculate", return_value=Calculation("unavailable", {}, ()))):
+                with (patch("core.pipeline.runner.write_report", side_effect=renderer),
+                      patch("core.pipeline.calculation.recalculate", return_value=Calculation("unavailable", {}, ()))):
                     self.assert_failed_generation(message)
 
     def assert_failed_generation(self, diagnostic, *options):
@@ -238,7 +238,7 @@ class NativeWriterCoordinatorTest(unittest.TestCase):
         with (TemporaryDirectory(dir=OUTPUT) as directory, patch("run.store", return_value=Path(directory)),
               patch("core.fill_workpaper.require_excel_writer"),
               patch("core.fill_workpaper.run_excel_writer", side_effect=self.fake_legacy_worker) as worker,
-              patch("run.native_calculation", side_effect=fake_caches) as calculation,
+              patch("core.pipeline.calculation.native_calculation", side_effect=fake_caches) as calculation,
               redirect_stdout(StringIO()) as stdout, redirect_stderr(StringIO()) as stderr):
             self.assertEqual(main([*ARGS, "--engine", "xlwings"]), 2)
             self.assertEqual(list(Path(directory).iterdir()), [])
@@ -280,8 +280,8 @@ class NativeWriterCoordinatorTest(unittest.TestCase):
                         "--engine", "xlwings"]
                 with (patch("run.store", return_value=output), patch("core.excel_writer.require_excel_writer"),
                       patch("core.excel_writer.run_excel_writer", side_effect=fake_batch_worker),
-                      patch("run.native_calculation", side_effect=fake_caches) as calculation,
-                      patch("run.build_master") as master,
+                      patch("core.pipeline.calculation.native_calculation", side_effect=fake_caches) as calculation,
+                      patch("core.pipeline.runner.build_master") as master,
                       redirect_stdout(StringIO()) as stdout, redirect_stderr(StringIO()) as stderr):
                     self.assertEqual(main(args), 2)
                     self.assertEqual(list(output.iterdir()), [])
@@ -323,7 +323,7 @@ class NativeExcelTest(unittest.TestCase):
                                          fill=PatternFill("solid", fgColor="FF0000"))
                 )
                 book.save(template)
-            with (patch("run.load_blueprint", return_value=replace(blueprint, template=template)),
+            with (patch("core.pipeline.subjects.load_blueprint", return_value=replace(blueprint, template=template)),
                   patch("run.load_adapter", return_value=SyntheticAdapter()),
                   patch("run.store", return_value=output),
                   redirect_stdout(StringIO()) as stdout, redirect_stderr(StringIO()) as stderr):

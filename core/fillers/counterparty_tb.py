@@ -14,6 +14,7 @@ class CounterpartyGroup:
     source: str
     closing: Decimal
     normal_balance: str
+    source_rows: tuple[int, ...] = ()
 
 
 class CounterpartyTB(BaseFiller):
@@ -31,7 +32,8 @@ class CounterpartyTB(BaseFiller):
             movement = self.movement_formulas(section, row, lambda col: self.group_formula(key, col),
                                               self.normal_balance)
             close = self.account_close(group, self.normal_balance)
-            scan_groups.append(CounterpartyGroup(code, party, f"{TB_SHEET}!{group[0][0]}", close, self.normal_balance))
+            scan_groups.append(CounterpartyGroup(code, party, f"{TB_SHEET}!{group[0][0]}", close,
+                                                 self.normal_balance, tuple(line for line, _ in group)))
             label = party or f"{self.ledger.name(leaf)} [待人工核查]"
             full = section.cell(5, section.total, fixed=True)
             ratio = f'=IF({full}=0,"",{section.cell(5, row)}/{full})' if row < section.first + 5 else None

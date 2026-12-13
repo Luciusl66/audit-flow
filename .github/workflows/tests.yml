@@ -1,0 +1,36 @@
+name: Synthetic workpaper tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: '3.11'}
+          - {os: windows-latest, python: '3.12'}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: '1'
+      AUDIT_FLOW_TEST_NATIVE_EXCEL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install pinned dependencies
+        run: python -m pip install --require-hashes -r requirements-lock.txt
+      - name: Check dependencies
+        run: python -m pip check
+      - name: Run tests with synthetic fixtures
+        run: python -B -m unittest discover -s tests -v

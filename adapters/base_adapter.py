@@ -122,32 +122,49 @@ def convert_rows(rows, converters, label):
         yield record
 
 
-def source_totals(path, mapping, spec, blank_amounts_are_zero):
-    """Read source controls separately from the adapter's transformed records."""
-    try:
-        names = {field: mapping[field] for field in TB_AMOUNT_FIELDS}
-    except KeyError:
-        raise AuditError("Adapter 必须指定全部六列原始 TB 金额。") from None
+def _amount_totals(path, names, spec, blank_amounts_are_zero, label):
+    """Read controls independently of the adapter's transformed records."""
     converters = {name: lambda value: amount_value(value, optional=blank_amounts_are_zero) for name in names}
-    totals = dict.fromkeys(TB_AMOUNT_FIELDS, ZERO)
+    totals = dict.fromkeys(names, ZERO)
     count = 0
     with source_rows(path, spec) as rows:
-        mapped = mapped_rows(rows, names, "原始 TB", spec.header_row)
-        for row in convert_rows(mapped, converters, "原始 TB"):
+        mapped = mapped_rows(rows, names, label, spec.header_row)
+        for row in convert_rows(mapped, converters, label):
             count += 1
             for name, value in row.items():
                 totals[name] += value
     return count, totals
 
 
+def source_totals(path, mapping, spec, blank_amounts_are_zero):
+    try:
+        names = {field: mapping[field] for field in TB_AMOUNT_FIELDS}
+    except KeyError:
+        raise AuditError("Adapter 必须指定全部六列原始 TB 金额。") from None
+    return _amount_totals(path, names, spec, blank_amounts_are_zero, "原始 TB")
+
+
+def gl_source_totals(path, adapter):
+    """Return no control only for adapters without a GL source mapping."""
+    if adapter.gl_columns is None:
+        return None
+    try:
+        names = {field: adapter.gl_columns[field] for field in ("debit", "credit")}
+    except (KeyError, TypeError):
+        raise AuditError("Adapter 必须指定原始 GL 借贷两列金额。") from None
+    return _amount_totals(path, names, adapter.gl_source, adapter.blank_gl_amounts_are_zero, "原始 GL")
+
+
 class BaseAdapter(ABC):
     tb_columns: dict[str, str]
+    gl_columns: dict[str, str] | None = None
     ar_account: str
     cas_allowance_pairs: dict[str, tuple[str, ...]] | None = None
     tb_source = SourceTable()
     gl_source = SourceTable()
     prior_tb_source = SourceTable()
     blank_tb_amounts_are_zero = False
+    blank_gl_amounts_are_zero = False
 
     @abstractmethod
     def transform(self, tb_path: Path, gl_path: Path) -> StandardData:

@@ -268,7 +268,18 @@ class NativeBatchWorkpaperTest(unittest.TestCase):
                 with closing(load_workbook(path)) as book:
                     actual = formulas(book)
                     self.assertFalse(scan(actual, read_caches(path, actual)))
-                    self.assertIn("SUMIFS", book[blueprints[code].role("summary").name]["C6"].value)
+                    summary = book[blueprints[code].role("summary").name]
+                    if blueprints[code].archetype == "gl_monthly_pivot":
+                        # Prior closing balances cannot supply a comparable prior turnover.
+                        for address in ("C6", "I6", "J6"):
+                            self.assertIsNone(summary[address].value)
+                        for address in ("D6", "E6"):
+                            formula = summary[address].value
+                            self.assertEqual(formula.count("SUMIFS("), 2)
+                            self.assertIn("Raw_TB", formula)
+                            self.assertIn("Standard_GL", formula)
+                    else:
+                        self.assertIn("SUMIFS", summary["C6"].value)
                     self.assertEqual(book[REPORT]["B11"].value,
                                      "PASS" if expected_prior else "SKIPPED (未提供上年审定数)")
                     self.assertEqual(book[PRIOR_TB_SHEET].max_row > 1, expected_prior)

@@ -1,6 +1,6 @@
 """Raw sheets and their stable literal lookup keys."""
 
-from dataclasses import astuple
+from operator import attrgetter
 
 from core.schema import (
     GL_FIELDS, GL_SHEET, PRIOR_AMOUNT_FIELDS, PRIOR_TB_FIELDS, PRIOR_TB_SHEET, TB_AMOUNT_FIELDS, TB_FIELDS, TB_SHEET,
@@ -19,6 +19,12 @@ AMOUNT_FIELDS = frozenset((*TB_AMOUNT_FIELDS, *PRIOR_AMOUNT_FIELDS, "debit", "cr
 TABLE_FORMATS = {**dict.fromkeys(AMOUNT_FIELDS, AMOUNT_FORMAT), "date": "yyyy-mm-dd", "level": "0", "month": "0",
                  "is_profit_close": "0"}
 
+# Standard records are immutable scalars. Select columns in schema order without
+# recursively copying every cell for each workbook in a batch.
+tb_values = attrgetter(*TB_FIELDS)
+prior_values = attrgetter(*PRIOR_TB_FIELDS)
+gl_values = attrgetter(*GL_FIELDS)
+
 
 def account_key(code):
     return ACCOUNT_KEY_PREFIX + code
@@ -31,18 +37,18 @@ def balance_keys(index):
 def tb_records(data, ledger, detail_keys):
     keys = balance_keys(ledger.current)
     for line, record in enumerate(data.tb, 2):
-        yield (*astuple(record), account_key(record.account_code), keys.get(line), detail_keys.get(line))
+        yield (*tb_values(record), account_key(record.account_code), keys.get(line), detail_keys.get(line))
 
 
 def prior_records(data, ledger):
     keys = balance_keys(ledger.prior)
     for line, record in enumerate(data.prior_tb or (), 2):
-        yield (*astuple(record), account_key(record.account_code), keys.get(line))
+        yield (*prior_values(record), account_key(record.account_code), keys.get(line))
 
 
 def gl_records(data, ledger, profit_gl):
     for record in data.gl:
-        values = (*astuple(record)[:len(GL_FIELDS)], account_key(record.account_code), record.date.month)
+        values = (*gl_values(record), account_key(record.account_code), record.date.month)
         if profit_gl:
             values += (int(record.is_profit_close), account_key(ledger.owner(record.account_code)))
         yield values
