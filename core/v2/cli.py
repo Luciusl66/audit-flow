@@ -1,0 +1,119 @@
+"""Interactive local operator workflow. Never accept an arbitrary workspace path."""
+import argparse
+import sys
+from uuid import uuid4
+import warnings
+
+from adapters.declarative import NAMES, propose, check_profile
+from core.schema import AuditError, account_code
+from core.v2.boundary import ROOT, local, protected_root, read_json, require
+from core.v2.demo import demo
+from core.v2.workflow import import_pack, run, unpack
+from core.v2.templates import LABELS
+
+
+def ask(prompt):
+    return input(prompt + " > ").strip()
+
+
+def choose(prompt, choices):
+    answer = ask(prompt + "（" + " / ".join(choices) + "）")
+    require(answer in choices, "选项无效，本次未确认。")
+    return choices[answer]
+
+
+def yes(prompt):
+    return choose(prompt, {"是": True, "否": False})
+
+
+def safe_label(label):
+    return "".join(c if c.isprintable() else "?" for c in str(label))[:160]
+
+
+def confirm_plan(pos, name, plan):
+    print(f"第 {pos} 本  {safe_label(name)}")
+    for tab, spec in plan["sheets"].items():
+        print(safe_label(tab), spec["class"], spec.get("reason", ""))
+        if spec["class"] == "A":
+            print("首行", spec["start"], "合计行", spec["total"], "写入列",
+                  {LABELS[k][0]: v for k, v in spec["columns"].items()})
+    if not yes("已核对空白写入区和公式，同意保留整本结构并仅填 A 类页"):
+        return None
+    codes = ask("填写本工作簿一级科目编码，逗号分隔，全部填写 ALL")
+    return "ALL" if codes == "ALL" else [account_code(k) for k in codes.split(",")]
+
+
+def wizard(root):
+    print("仅使用专用工作区内的相对路径。首次使用请先用合成账表验收模板。")
+    paths = {"tb": local(root, ask("科目余额表")), "gl": local(root, ask("序时账"))}
+    prior = ask("上年审定数文件，未取得请留空")
+    if prior:
+        paths["prior"] = local(root, prior)
+    saved = ask("已有输入配置路径，新建请留空")
+    if saved:
+        cfg = read_json(local(root, saved))
+        check_profile(cfg, paths)
+        cfg["year"] = int(ask("本期年度（复用时重新确认）"))
+        cfg["complete"] = yes("本次已取得完整账套和完整凭证")
+    else:
+        layout = choose("余额格式", {"借贷分列": "split", "借正贷负": "signed", "方向加余额": "directed"})
+        cfg = dict(version=1, year=int(ask("本期年度")), currency="CNY", layout=layout,
+                   unit=choose("金额单位", {k: k for k in ("元", "千元", "万元")}),
+                   date=choose("日期格式", {k: k for k in ("YYYY-MM-DD", "YYYY/MM/DD", "YYYYMMDD")}),
+                   blank_zero=yes("确认空白金额均代表零"),
+                   subtotals="exclude" if yes("排除科目编码或名称为合计、总计、小计的汇总行") else "reject",
+                   complete=yes("已取得完整账套和完整凭证"), confirmed=True,
+                   tables={k: propose(p, k, layout, ask) for k, p in paths.items()})
+    check_profile(cfg, paths)
+    print("年度", cfg["year"], "币种 CNY，单位", cfg["unit"], "格式", cfg["layout"], cfg["date"],
+          "空白视为零", cfg["blank_zero"], "汇总行", cfg["subtotals"], "全账", cfg["complete"])
+    for kind, spec in cfg["tables"].items():
+        print(kind, "工作表序号", spec["sheet"]+1, "数据首行", spec["start"])
+        for k, i in spec["columns"].items():
+            print(f"  {NAMES.get(k, k)} ← 第 {i+1} 列  {safe_label(spec['headers'][i])}")
+    require(yes("已核对列号、期间、人民币单位、科目层级、借贷方向及辅助核算口径"), "未确认输入。")
+    pack_name = ask("已有模板包路径，新建请留空")
+    if pack_name:
+        path = local(root, pack_name)
+        require(path.stat().st_size <= 110_000_000)
+        payload = path.read_bytes()
+        books, _ = unpack(payload)
+        for item, _ in books:
+            print(safe_label(item["filename"]), safe_label(item["subjects"]), item["plan"]["sha256"])
+            for name, spec in item["plan"]["sheets"].items():
+                print(safe_label(name), safe_label(spec))
+        require(yes("已核对可信模板包版本、授权与科目范围，保留原结构并复用映射"), "未确认模板。")
+    else:
+        names = ask("空白模板、目录或 ZIP，可用 | 分隔").split("|")
+        payload = import_pack(root, names, confirm_plan)
+    return run(root, paths, cfg, payload)
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description="demo 生成合成演示，workspace 仅供专用隔离环境。")
+    parser.add_argument("mode", choices=("demo", "workspace"))
+    if len(argv) != 1 and "--help" not in argv and "-h" not in argv:
+        print("参数无效。请用 --help。", file=sys.stderr)
+        return 2
+    args = parser.parse_args(argv)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", UserWarning)
+            if args.mode == "demo":
+                output = local(ROOT, "data/output")
+                folder = output / ("演示_" + uuid4().hex[:10])
+                folder.mkdir()
+                destination, passed = demo(folder)
+                print("合成演示", destination.relative_to(ROOT))
+            else:
+                destination, passed = wizard(protected_root())
+                print(destination.name)
+            print("勾稽通过，请检查待复核事项。" if passed else "勾稽未通过，禁止作为已复核底稿使用。")
+            return 0 if passed else 1
+    except AuditError as exc:
+        print(str(exc), file=sys.stderr)
+    except (KeyboardInterrupt, EOFError):
+        print("已取消。", file=sys.stderr)
+    except Exception:
+        print("未发布。请在本地检查文件格式、配置、授权和存储空间。", file=sys.stderr)
+    return 2

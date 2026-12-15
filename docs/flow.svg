@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="242" viewBox="0 0 1080 242" role="img" aria-labelledby="t">
+  <title id="t">Audit-flow 本地底稿生成流程</title>
+  <defs>
+    <pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1" fill="#203c4c"/></pattern>
+    <linearGradient id="bg"><stop stop-color="#0b1929"/><stop offset="1" stop-color="#0b2730"/></linearGradient>
+  </defs>
+  <rect width="1080" height="242" rx="15" fill="url(#bg)"/>
+  <rect width="1080" height="242" rx="15" fill="url(#dots)"/>
+  <g font-family="Segoe UI, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+    <g fill="#64e5be" font-size="16" font-weight="600" letter-spacing="2">
+      <text x="44" y="46">01   /   INPUT</text><text x="402" y="46">02   /   LOCAL</text><text x="760" y="46">03   /   REVIEW</text>
+    </g>
+    <path d="M44 74H1032" stroke="#35606b" stroke-width="2"/>
+    <path d="m341 67 8 7-8 7m358-14 8 7-8 7" fill="none" stroke="#64e5be" stroke-width="2"/>
+    <g fill="#64e5be"><circle cx="48" cy="74" r="5"/><circle cx="406" cy="74" r="5"/><circle cx="764" cy="74" r="5"/></g>
+    <g fill="#f3faff" font-size="31" font-weight="bold">
+      <text x="44" y="126">识别账表</text><text x="402" y="126">按模板填数</text><text x="760" y="126">勾稽与复核</text>
+    </g>
+    <g fill="#bfcedb" font-size="20">
+      <text x="44" y="170">科目余额表 · 序时账</text><text x="44" y="202">确认期间、单位和借贷方向</text>
+      <text x="402" y="170">导引表 · 审定表 · 明细表</text><text x="402" y="202">只写入确认过的空白区域</text>
+      <text x="760" y="170">金额 · 公式 · 跨表引用</text><text x="760" y="202">追溯至原始账表行列</text>
+    </g>
+  </g>
+</svg>

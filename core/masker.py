@@ -19,6 +19,14 @@ from adapters.base_adapter import SOURCE_TYPES, SourceCell, SourceTable, blank, 
 from core.schema import DIRECTIONS, GL_FIELDS, PRIOR_AMOUNT_FIELDS, PRIOR_TB_FIELDS, TB_AMOUNT_FIELDS, TB_FIELDS, AuditError, date_value
 
 SAMPLE_SIZE = 10
+FIXTURES = {
+    "demo_gl.csv": "a8bae0c548cb4fc493599dbcdae3960dd939b30bd740fccacd4b654d36357a5b",
+    "demo_tb.xlsx": "32e460d8e2c39542cc3f79dff42714de011fe7f9c5129964c2d0b6c4ce7ddf27",
+    "mock_gl.csv": "a96ee0a88f330f745fdfe0ee31e8ac97a14e2965cb1953d44c634159db6d1c8f",
+    "mock_prior_tb.xlsx": "d3cf8dd2a646bb15abb49a2f9b74d993599f26eac06dcf7882a3999da5ac7f63",
+    "mock_prior_tb_mismatch.xlsx": "8674e8ac644e77f1f8fd03ac5c2da2ae3168dc499f34ba9bf67c5b6b4fd8b166",
+    "mock_tb.xlsx": "23b30d20c727c16d732e03ab31e57301381890036880e713c3e15231d404d25d",
+}
 HEADER_HINTS = {
     "科目编码": "account_code", "科目代码": "account_code", "科目名称": "account_name",
     "科目级次": "level", "级次": "level", "余额方向": "direction", "借贷方向": "direction",
@@ -37,14 +45,16 @@ NUMBER_SHAPE = re.compile(r"(?:[0-9]+|[0-9]{1,3}(?:[,，][0-9]{3})+)(?:\.([0-9]+
 
 
 def safe_path(path, extensions=SOURCE_TYPES):
-    path = path.absolute()
-    destination = path.resolve()
-    for label in ("raw", "mock"):
-        folder = ROOT / "data" / label
-        if folder.resolve() == folder and path.is_relative_to(folder) and destination.is_relative_to(folder):
-            if destination.is_file() and destination.suffix.lower() in extensions:
-                return destination, label
-    raise AuditError("输入文件须位于项目 data/raw/ 或 data/mock/，并使用支持的格式。")
+    from core.v2.boundary import local, digest
+    folder = ROOT / "data" / "mock"
+    if path.absolute().parent == folder and path.suffix in extensions and path.name in FIXTURES:
+        source = local(folder, path.name)
+        payload = source.read_bytes()
+        if path.suffix == ".csv":
+            payload = payload.replace(b"\r\n", b"\n")
+        if digest(payload) == FIXTURES[path.name]:
+            return source, "mock"
+    raise AuditError("仅允许已核验的合成样例。真实账表须使用独立隔离工作区。")
 
 
 def number_shape(cell):
@@ -161,42 +171,30 @@ def profile(path, sheet=1, header_row=1, encoding="utf-8-sig", delimiter=",", ap
             "columns": columns, "masked_sample": masked}
 
 
-def approved_names(path):
-    if path is None:
-        return ()
-    source, _ = safe_path(path, {".json"})
-    with source.open(encoding="utf-8-sig") as file:
-        names = json.load(file)
-    if isinstance(names, list) and all(isinstance(name, str) and name.strip() for name in names):
-        return frozenset(names)
-    if isinstance(names, dict) and all(name.strip() and isinstance(role, str)
-                                       and role in HEADER_HINTS.values() for name, role in names.items()):
-        return names
-    raise AuditError("公开表头清单须为列名字符串数组或列名到标准字段的映射。")
-
-
 class ProbeParser(argparse.ArgumentParser):
     def error(self, message):
         self.exit(2, "探针参数无效。请使用 --help 查看用法。\n")
 
 
 def main(argv=None):
-    parser = ProbeParser(description="本地读取表头和随后十行，输出脱敏 JSON")
+    parser = ProbeParser(description="仅输出已核验合成样例的标准字段")
     parser.add_argument("--input", required=True, type=Path)
     parser.add_argument("--sheet", type=int, default=1)
     parser.add_argument("--header-row", type=int, default=1)
     parser.add_argument("--encoding", default="utf-8-sig", help="CSV 编码")
     parser.add_argument("--delimiter", default=",", help="CSV 单字符分隔符，制表符可写 tab")
-    parser.add_argument("--approved-headers", type=Path, help="本地数据持有人审核过的公开列名 JSON")
+
     args = parser.parse_args(argv)
     try:
         delimiter = "\t" if args.delimiter == "tab" else args.delimiter
+        if args.encoding not in {"utf-8-sig", "utf-8", "gb18030"}:
+            raise AuditError("不支持该编码。")
         if min(args.sheet, args.header_row) < 1 or len(delimiter) != 1:
             raise AuditError("工作表和表头行从 1 开始，分隔符须为单字符。")
         path, _ = safe_path(args.input)
-        result = profile(path, args.sheet, args.header_row, args.encoding, delimiter,
-                         approved_names(args.approved_headers))
-        print(json.dumps(result, ensure_ascii=False, indent=2))
+        result = profile(path, args.sheet, args.header_row, args.encoding, delimiter)
+        roles = [c["role_hint"] for c in result["columns"]]
+        print(json.dumps({"fields": roles}, ensure_ascii=False))
         return 0
     except AuditError as error:
         print(str(error), file=sys.stderr)

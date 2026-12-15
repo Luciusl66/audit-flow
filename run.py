@@ -3,7 +3,6 @@
 import argparse
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
-from importlib import import_module
 import json
 import os
 from pathlib import Path
@@ -11,7 +10,7 @@ import re
 import sys
 import warnings
 
-from adapters.base_adapter import BaseAdapter, gl_source_totals, require_audit_source, source_totals
+from adapters.base_adapter import gl_source_totals, require_audit_source, source_totals
 from core.accounts import Ledger
 from core.cas_checker import finding_row, scoped_findings
 from core.cas_routing import confirmed_account_names
@@ -43,8 +42,8 @@ def positive_integer(value):
 
 
 def parse_args(argv):
-    parser = Parser(description="在本地生成实质性底稿及总试算平衡表")
-    parser.add_argument("--adapter", required=True, help="adapters 下已审核的模块名")
+    parser = Parser(description="合成演示请用 python run.py demo，受保护工作区请用 workspace。以下为旧版合成样例参数")
+    parser.add_argument("--adapter", required=True, help="仅限内置合成样例 demo_kingdee")
     parser.add_argument("--tb", required=True, type=Path)
     parser.add_argument("--gl", required=True, type=Path)
     parser.add_argument("--prior-tb", type=Path, help="可选的上年审定期末余额表")
@@ -75,14 +74,10 @@ def store(name):
 
 
 def load_adapter(name):
-    if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
-        raise AuditError("适配器名称无效。")
-    if not (ROOT / "adapters" / f"{name}.py").is_file():
-        raise AuditError("找不到指定适配器。")
-    adapter_type = getattr(import_module(f"adapters.{name}"), "Adapter", None)
-    if not isinstance(adapter_type, type) or not issubclass(adapter_type, BaseAdapter):
-        raise AuditError("适配器须导出 BaseAdapter 的 Adapter 子类。")
-    return adapter_type()
+    if name != "demo_kingdee":
+        raise AuditError("兼容入口只允许内置合成适配器。")
+    from adapters.demo_kingdee import Adapter
+    return Adapter()
 
 
 def load_account_names(path):
@@ -97,7 +92,6 @@ def load_account_names(path):
 
 
 def generate(args):
-    account_names = load_account_names(args.account_names) if args.account_names is not None else None
     tb, tb_kind = safe_path(args.tb)
     gl, gl_kind = safe_path(args.gl)
     if tb_kind != gl_kind or tb.parent != gl.parent or tb.samefile(gl):
@@ -110,6 +104,20 @@ def generate(args):
     for path in (tb, gl, prior):
         if path is not None:
             require_audit_source(path)
+    if tb_kind != "mock":
+        raise AuditError("请通过隔离工作区运行。")
+    account_names = None
+    if args.account_names is not None:
+        from core.v2.boundary import local
+        try:
+            folder = ROOT / "data" / "output"
+            name = args.account_names.absolute().relative_to(folder).as_posix()
+            path = local(folder, name)
+            if path.suffix != ".json" or path.stat().st_size > 1000000:
+                raise ValueError
+        except (ValueError, OSError):
+            raise AuditError("无法读取 CAS 科目名称映射。") from None
+        account_names = load_account_names(path)
     with open(os.devnull, "w", encoding="utf-8") as quiet, redirect_stdout(quiet), redirect_stderr(quiet):
         adapter = load_adapter(args.adapter)
         source = source_totals(tb, adapter.tb_columns, adapter.tb_source, adapter.blank_tb_amounts_are_zero)
@@ -136,6 +144,9 @@ def generate(args):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in {"demo", "workspace"}:
+        from core.v2.cli import main as workflow
+        return workflow(argv)
     if argv and argv[0] == "profile":
         return probe_main(argv[1:])
     args = parse_args(argv)

@@ -34,3 +34,6 @@ jobs:
         run: python -m pip check
       - name: Run tests with synthetic fixtures
         run: python -B -m unittest discover -s tests -v
+      - name: Verify isolated account, network restrictions and offline workflow
+        if: runner.os == 'Linux' && github.event_name == 'push'
+        run: sh deploy/ci-smoke.sh

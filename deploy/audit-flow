@@ -1,0 +1,15 @@
+#!/bin/sh
+# Install root-owned. Invoke from a trusted offline console, never from the agent.
+set -eu
+if [ "$#" = 0 ]; then set -- workspace; fi
+console=--pty
+if [ "$1" = selftest ]; then console=--pipe; fi
+exec /usr/bin/systemd-run --quiet "$console" --wait --collect --service-type=exec \
+  --uid=auditflow --gid=auditflow --working-directory=/var/lib/audit-flow \
+  -p UMask=0077 -p NoNewPrivileges=yes -p CapabilityBoundingSet= \
+  -p PrivateNetwork=yes -p RestrictAddressFamilies=AF_UNIX -p IPAddressDeny=any \
+  -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes -p PrivateDevices=yes \
+  -p ProtectProc=invisible -p RestrictNamespaces=yes -p RestrictSUIDSGID=yes \
+  -p InaccessiblePaths=/run -p ReadWritePaths=/var/lib/audit-flow \
+  -p LimitCORE=0 -p KillMode=control-group -p MemoryMax=2G \
+  /opt/audit-flow/.venv/bin/python -I -B /opt/audit-flow/isolated.py "$@"
