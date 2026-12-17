@@ -26,6 +26,7 @@ from openpyxl.worksheet.cell_range import CellRange
 from core.blueprint import SheetBlueprint, formula_signature
 from core.recalc import FormulaMismatch, equivalent_formula, formulas as workbook_formulas, read_caches, write_caches
 from core.schema import AuditError
+from core.workbook_text import field_labels, translated_template_labels
 
 ROOT = Path(__file__).resolve().parents[1]
 EXCEL_UNAVAILABLE = 3
@@ -34,11 +35,12 @@ BATCH_ROWS = 2_000
 
 def require_excel_writer():
     if os.name != "nt" or find_spec("xlwings") is None:
-        raise AuditError("xlwings 写入需要 Windows 本机 Microsoft Excel 和 xlwings。请使用 --engine openpyxl。")
+        raise AuditError("xlwings 写入需要 Windows 本机 Microsoft Excel 和 xlwings。")
 
 
 def run_excel_writer(operation, source, payload, destination, timeout, sheet_order=()):
-    stage = {"populate": "填充模板", "apply_plan": "填充模板", "attach_reports": "插入报告"}[operation]
+    stage = {"populate": "填充模板", "apply_plan": "填充模板", "attach_reports": "插入报告",
+             "apply_legacy_plan": "刷数、回读或完整性校验"}[operation]
     command = [sys.executable, "-m", "core.excel_writer", operation,
                str(source), str(payload), str(destination), *sheet_order]
     scratch = str(destination.parent)
@@ -47,11 +49,11 @@ def run_excel_writer(operation, source, payload, destination, timeout, sheet_ord
         result = subprocess.run(command, cwd=ROOT, env=env, timeout=timeout, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        raise AuditError(f"本机 Excel {stage}超时。请检查 Excel 状态，或选用 --engine openpyxl。") from None
+        raise AuditError(f"本机 Excel {stage}超时。请检查 Excel 状态及 --timeout 设置。") from None
     except OSError:
         raise AuditError("无法启动本机 Excel 写入进程。请检查本机环境。") from None
     if result.returncode == EXCEL_UNAVAILABLE:
-        raise AuditError("无法启动本机 Microsoft Excel。请检查 Excel 和 xlwings，或选用 --engine openpyxl。")
+        raise AuditError("无法启动本机 Microsoft Excel。请检查 Excel 和 xlwings。")
     if result.returncode or not destination.is_file():
         raise AuditError(f"本机 Excel {stage}失败。请检查模板和 Excel 状态。")
 
@@ -203,10 +205,8 @@ class ExcelWriter:
         self.book = None
 
     def __enter__(self):
-        if self.engine == "xlwings":
-            require_excel_writer()
         copyfile(self.blueprint.template, self.source)
-        check_template(self.source)
+        self.check_file(self.source)
         self.template = load_workbook(self.source, keep_links=False)
         try:
             self.blueprint.validate(self.template, source="template")
@@ -221,6 +221,9 @@ class ExcelWriter:
         self.template.close()
         if self.book is not None and self.book is not self.template:
             self.book.close()
+
+    def check_file(self, path):
+        check_template(path)
 
     def reserve(self, role, count):
         spec = self.blueprint.role(role)
@@ -293,7 +296,7 @@ class ExcelWriter:
         spec = self.blueprint.sheet(name)
         end = get_column_letter(len(fields))
         if (spec.data.min_row != 2 or spec.data.min_col != 1 or spec.data.max_col != len(fields)
-                or spec.headers != ((CellRange(f"A1:{end}1"), tuple(fields)),)):
+                or spec.headers != ((CellRange(f"A1:{end}1"), field_labels(fields)),)):
             raise AuditError(f"工作表 {name} 的标准字段位置与底稿蓝图不兼容。")
         if count + 1 > spec.data.max_row:
             raise AuditError("标准数据超出底稿蓝图行数上限。")
@@ -332,6 +335,7 @@ class ExcelWriter:
             self.actual = self.validate_written(self.book, source="template")
             self.book.save(self.stage)
         else:
+            require_excel_writer()
             payload = self.scratch / "write-data.jsonl"
             with payload.open("w", encoding="utf-8") as stream:
                 for spec, rows in self.operations:
@@ -345,8 +349,15 @@ class ExcelWriter:
             self.book.remove(self.book.active)
         return self.actual
 
+    def plan_chinese_template_labels(self, expanded_sheet):
+        for name, row, column, value in translated_template_labels(self.template):
+            if name == expanded_sheet:
+                row = self.moved_row(row)
+            self.operations.append(({"type": "grid", "sheet": name, "first": row, "column": column,
+                                     "count": 1, "width": 1, "formulas": []}, ((value,),)))
+
     def inspect(self, path, *, source=None):
-        check_template(path)
+        self.check_file(path)
         book = load_workbook(path, read_only=True, keep_links=False)
         try:
             return self.validate_written(book, source=source)
@@ -409,6 +420,23 @@ def apply_openpyxl(book, spec, rows):
         sheet.auto_filter.ref = f"A1:{get_column_letter(len(formats))}{spec['count'] + 1}"
 
 
+def set_native_formula(target, values, preserve_number_format):
+    if not preserve_number_format:
+        target.formula = values
+        return
+    number_format = target.number_format
+    # Excel can adopt the referenced cell's number format when writing a formula.
+    if number_format is None:
+        cells = [target[row, col] for row in range(target.shape[0]) for col in range(target.shape[1])]
+        formats = [(cell, cell.number_format) for cell in cells]
+    else:
+        formats = [(target, number_format)]
+    target.formula = values
+    for cell, number_format in formats:
+        if cell.number_format != number_format:
+            cell.number_format = number_format
+
+
 def apply_native_plan(book, payload):
     with payload.open(encoding="utf-8") as stream:
         while (line := stream.readline()):
@@ -437,7 +465,7 @@ def apply_native_plan(book, payload):
                     target = sheet.range((first, column + start), (last, column + stop - 1))
                     values = tuple(tuple(row[start:stop]) for row in rows)
                     if is_formula:
-                        target.formula = values
+                        set_native_formula(target, values, spec.get("preserve_number_format", False))
                     else:
                         target.api.Value2 = values
 
@@ -453,7 +481,7 @@ def table(book, spec, stream):
         for row, values in batches(stream, first, count):
             body = sheet.range((row, 1), (row + len(values) - 1, width))
             body.api.Value2 = tuple(tuple(record) for record in values)
-        sheet.activate()
+        activate_sheet(book, sheet)
         if sheet.api.AutoFilterMode:
             sheet.api.AutoFilterMode = False
         sheet.range((first - 1, 1), (last, width)).api.AutoFilter(Field=1)
@@ -489,7 +517,13 @@ def populate(book, payload):
         for spec in manifest["tables"]:
             table(book, spec, stream)
         detail(book, manifest["detail"], stream)
-        book.sheets[name].activate()
+        activate_sheet(book, book.sheets[name])
+
+
+def activate_sheet(book, sheet):
+    # Change Excel's active sheet without bringing the hidden app to the foreground.
+    book.api.Activate()
+    sheet.api.Activate()
 
 
 def open_book(app, path):
@@ -507,7 +541,7 @@ def attach_reports(app, book, payload, sheet_order):
                     by_name[name].copy(before=book.sheets[index])
                 else:
                     by_name[name].copy(after=book.sheets[-1])
-        book.sheets[0].activate()
+        activate_sheet(book, book.sheets[0])
     finally:
         reports.close()
 
@@ -527,6 +561,11 @@ def worker(operation, source, payload, destination, sheet_order):
         book = open_book(app, source)
         try:
             app.calculation = "manual"
+            if operation == "apply_legacy_plan":
+                from core.legacy_xls import apply_legacy_plan
+
+                apply_legacy_plan(app, book, payload, destination)
+                return 0
             if operation == "populate":
                 populate(book, payload)
             elif operation == "apply_plan":

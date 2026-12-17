@@ -7,8 +7,42 @@ from openpyxl.utils import get_column_letter
 
 from core.excel_writer import literal
 from core.schema import GL_SHEET
+from core.workbook_text import explanation, position_label
 
 CAS_SHEET = "01_准则异常与调整建议"
+
+RULE_TITLES = {
+    "CAS00_GL_VOUCHER_BALANCE": "凭证借贷平衡",
+    "CAS00_TB_POST_CLOSE_PNL": "损益结转后余额",
+    "CAS00_TB_CASH_DIRECTION": "货币资金余额方向",
+    "CAS01_TB_INVENTORY_DIRECTION": "存货余额方向",
+    "CAS02_TB_EQUITY_INVESTMENT_DIRECTION": "长期股权投资余额方向",
+    "CAS04_TB_PPE_DIRECTION": "固定资产原价余额方向",
+    "CAS06_TB_INTANGIBLE_DIRECTION": "无形资产原值余额方向",
+    "CAS08_GL_IMPAIRMENT_REVERSAL_KEYWORD": "减值准备冲回摘要",
+    "CAS09_TB_PAYROLL_LIABILITY_DIRECTION": "应付职工薪酬余额方向",
+    "CAS13_TB_PROVISION_DIRECTION": "预计负债余额方向",
+    "CAS14_TB_AR_CONTRACT_LIABILITY": "应收账款与合同负债列报",
+    "CAS14_TB_CONTRACT_LIABILITY_DIRECTION": "合同负债余额方向",
+    "CAS16_TB_DEFERRED_GRANT_DIRECTION": "政府补助递延收益余额方向",
+    "CAS18_TB_DEFERRED_TAX_ASSET_DIRECTION": "递延所得税资产余额方向",
+    "CAS18_TB_DEFERRED_TAX_LIABILITY_DIRECTION": "递延所得税负债余额方向",
+    "CAS19_TB_CURRENCY_EXCHANGE_UNCLOSED": "货币兑换结转余额",
+    "CAS21_TB_RIGHT_OF_USE_ASSET_DIRECTION": "使用权资产原价余额方向",
+    "CAS21_TB_LEASE_CONTRA_DIRECTION": "租赁累计折旧或减值准备余额方向",
+    "CAS21_TB_LESSOR_FINANCE_LEASE_ASSET_DIRECTION": "出租人融资租赁资产余额方向",
+    "CAS22_TB_AR_ALLOWANCE_EXCEEDS_GROSS": "应收账款坏账准备与原值",
+    "CAS28_TB_PRIOR_PERIOD_ADJUSTMENT_UNCLOSED": "以前年度损益调整结转余额",
+    "CAS30_TB_AP_PREPAYMENT": "应付账款与预付款项列报",
+}
+
+
+def display_rule(label):
+    if label in RULE_TITLES:
+        return RULE_TITLES[label]
+    if label.startswith("CAS") and label[3:].isdigit():
+        return f"企业会计准则第{int(label[3:])}号"
+    return explanation(label)
 
 
 def coverage_rows(items):
@@ -17,10 +51,10 @@ def coverage_rows(items):
         text = ""
         for code in item.scope_codes:
             if text and len(text) + len(code) > 120:
-                yield item.label, f"{item.reason}，待数据持有人复核。范围为{text}。"
+                yield display_rule(item.label), f"{explanation(item.reason)}，待数据持有人复核。范围为{text}。"
                 text = ""
             text = f"{text}、{code}" if text else code
-        yield item.label, f"{item.reason}，待数据持有人复核。范围为{text or '全账套'}。"
+        yield display_rule(item.label), f"{explanation(item.reason)}，待数据持有人复核。范围为{text or '全账套'}。"
 
 
 def write_section(sheet, title, rows, header_fill, header_font, body_font, wrapped):
@@ -55,9 +89,10 @@ def write_cas_sheet(book, rules, findings, *, deferred_rule_ids=(), coverage=(),
     body_font = Font(name="Microsoft YaHei", size=10, color="24384A")
     for row, finding in enumerate(findings, 6):
         rule = rules[finding.rule_id]
-        record = (rule.label, finding.position, finding.subject, finding.balance, finding.gross,
-                  f"{finding.detail} {rule.review}", rule.basis, finding.entry_type,
-                  finding.debit, finding.credit, finding.draft_amount)
+        record = (RULE_TITLES.get(finding.rule_id) or explanation(rule.label), position_label(finding.position),
+                  finding.subject, finding.balance, finding.gross, explanation(f"{finding.detail} {rule.review}"),
+                  explanation(rule.basis), explanation(finding.entry_type), explanation(finding.debit),
+                  explanation(finding.credit), finding.draft_amount)
         for column, value in enumerate(record, 1):
             cell = sheet.cell(row, column)
             literal(cell, value)
@@ -85,7 +120,7 @@ def write_cas_sheet(book, rules, findings, *, deferred_rule_ids=(), coverage=(),
     manual = [item for item in coverage if item.kind != "deferred"]
     represented = {item.label for item in pending}
     note = "缺少上下文确认、已确认配对或一级汇总行，待数据持有人复核。"
-    rows = [*coverage_rows(pending), *((key, note) for key in deferred_rule_ids if key not in represented)]
+    rows = [*coverage_rows(pending), *((display_rule(key), note) for key in deferred_rule_ids if key not in represented)]
     if rows:
         write_section(sheet, ("待核规则", "待核说明"), rows, header_fill, header_font, body_font, wrapped)
     if manual:

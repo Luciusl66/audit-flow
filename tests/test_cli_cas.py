@@ -44,11 +44,11 @@ class CasCliTest(unittest.TestCase):
         with (patch("run.store", return_value=self.output),
               patch("core.pipeline.calculation.recalculate", return_value=self.calculation),
               redirect_stdout(StringIO()) as stdout, redirect_stderr(StringIO()) as stderr):
-            status = main([*self.args, "--out", "workpaper.xlsx", *options])
+            status = main([*self.args, "--out", "4220应收账款.xlsx", *options])
         self.assertEqual(status, 0, stderr.getvalue())
         for index in range(1, 5):
-            self.assertIn(f"GATE {index} PASS", stdout.getvalue())
-        return load_workbook(self.output / "workpaper.xlsx")
+            self.assertIn(f"门禁 {index} 通过", stdout.getvalue())
+        return load_workbook(self.output / "4220应收账款.xlsx")
 
     def test_default_report_matches_legacy_scan(self):
         adapter = Adapter()
@@ -72,10 +72,10 @@ class CasCliTest(unittest.TestCase):
             self.assertIs(scanner.call_args.kwargs["currency_exchange_closed"], True)
             sheet = book[CAS_SHEET]
             self.assertEqual(sheet["B3"].value, 1)
-            self.assertIn(PNL_RULE, sheet["A6"].value)
+            self.assertEqual(sheet["A6"].value, "损益结转后余额")
             self.assertEqual(sheet["K6"].value, 1150)
             self.assertEqual(sheet["A8"].value, "待核规则")
-            self.assertEqual(sheet["A9"].value, ALLOWANCE_RULE)
+            self.assertEqual(sheet["A9"].value, "应收账款坏账准备与原值")
             self.assertEqual(sheet.auto_filter.ref, "A5:K6")
 
     def test_unconfirmed_context_is_reported_as_deferred_only(self):
@@ -84,7 +84,7 @@ class CasCliTest(unittest.TestCase):
             self.assertEqual(sheet["B3"].value, 0)
             self.assertEqual(sheet["A6"].value, "已执行的规则未命中异常。")
             self.assertEqual(sheet["A8"].value, "待核规则")
-            self.assertEqual({cell.value for cell in sheet["A"][8:11]}, {VOUCHER_RULE, PNL_RULE, ALLOWANCE_RULE})
+            self.assertEqual({cell.value for cell in sheet["A"][8:11]}, {"凭证借贷平衡", "损益结转后余额", "应收账款坏账准备与原值"})
             self.assertEqual(sheet["A13"].value, "待人工复核范围")
             self.assertIn("待数据持有人复核", sheet["C9"].value)
             self.assertEqual(sheet.auto_filter.ref, "A5:K5")

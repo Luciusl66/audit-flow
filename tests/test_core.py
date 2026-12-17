@@ -182,7 +182,7 @@ class WorkpaperTest(unittest.TestCase):
         book, _ = build(TEMPLATE, data, select_coverage(data, code), code)
         try:
             self.assertEqual(book[SUMMARY]["B3"].value, code)
-            self.assertEqual(book[TB_SHEET]["L2"].value, f"acct:{code}")
+            self.assertEqual(book[TB_SHEET]["L2"].value, f"科目：{code}")
             self.assertEqual(book[TB_SHEET]["L2"].data_type, "s")
             self.assertEqual(book[SUMMARY]["B7"].value, f"=ROUND({raw_sum('G')},2)")
         finally:

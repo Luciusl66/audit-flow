@@ -12,10 +12,11 @@ from core.excel_writer import apply_openpyxl, literal
 from core.fillers.base_filler import BalanceCheck, rounded
 from core.reconcile import DIFF_FORMAT, Gate, check_calculated
 from core.schema import AuditError, PRIOR_AMOUNT_FIELDS, TB_AMOUNT_FIELDS, TB_SHEET, ZERO
+from core.workbook_text import explanation, field_labels, position_label
 from core.workpaper_data import ACCOUNT_KEY_PREFIX, AMOUNT_FORMAT, TABLE_FORMATS, account_key, prior_lookup, raw_tables, sum_by_key
 
-MASTER_FILE = "00_Master_TB.xlsx"
-MASTER_SHEET = "Master_TB"
+MASTER_FILE = "00项目总试算平衡表.xlsx"
+MASTER_SHEET = "项目总试算平衡表"
 PROPOSALS = "建议分录"
 STAGES = ("上年审定", "本期期初", "本期发生", "本期未审", "建议调整", "调整后")
 PAIRS = tuple(zip("DFHJLN", "EGIKMO", strict=True))
@@ -95,7 +96,8 @@ def write_proposals(book, ledger, findings, names, last, registered, checks):
     for row, finding in enumerate(candidates, 6):
         debit, credit = resolve(finding.debit), resolve(finding.credit)
         amount = finding.draft_amount
-        set_values(sheet, row, (finding.position, finding.entry_type, finding.debit, finding.credit, debit, credit, amount))
+        set_values(sheet, row, (position_label(finding.position), explanation(finding.entry_type),
+                                explanation(finding.debit), explanation(finding.credit), debit, credit, amount))
         sheet[f"G{row}"].number_format = AMOUNT_FORMAT
         for key_column, code_column in (("H", "E"), ("I", "F")):
             code = f"{code_column}{row}"
@@ -120,10 +122,10 @@ def build_master(book: Workbook, ledger, owners, findings, names):
     data = ledger.data
     sheet = book.active
     sheet.title = MASTER_SHEET
-    title(sheet, "项目总试算平衡表", "本次底稿列显示调度范围。试算涵盖完整账套，调整后为建议分录模拟。")
+    title(sheet, "项目总试算平衡表", "本次底稿列显示会计科目对应的报表项目底稿。试算涵盖完整账套，调整后为建议分录模拟。")
     format_headers(sheet, 5, MASTER_HEADERS)
     sheet.freeze_panes = "D6"
-    for index, width in enumerate((15, 27, 15, *([20] * 12)), 1):
+    for index, width in enumerate((15, 27, 25, *([20] * 12)), 1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     sheet.column_dimensions["P"].hidden = True
     codes = sorted(ledger.current.roots.keys() | ledger.prior.roots.keys())
@@ -180,8 +182,8 @@ def build_master(book: Workbook, ledger, owners, findings, names):
         add_formula(sheet, diff, difference, registered)
         sheet[diff].number_format = DIFF_FORMAT
         status = f"{debit}{total + 2}"
-        add_formula(sheet, status, f'=IF({diff}="","SKIPPED",IF({diff}=0,"PASS","FAILED"))', registered, amount=False)
-        independent_status = "SKIPPED" if no_prior else "PASS" if totals[debit] == totals[credit] else "FAILED"
+        add_formula(sheet, status, f'=IF({diff}="","未执行",IF({diff}=0,"通过","未通过"))', registered, amount=False)
+        independent_status = "未执行" if no_prior else "通过" if totals[debit] == totals[credit] else "未通过"
         checks.append(BalanceCheck((MASTER_SHEET, status), independent_status, f"{stage}平衡状态与独立控制数不一致"))
         differences.append(BalanceCheck((MASTER_SHEET, diff), "" if no_prior else ZERO, f"{stage}借贷试算差额必须为 0.00"))
     for cell in sheet[total][:15]:
@@ -191,7 +193,7 @@ def build_master(book: Workbook, ledger, owners, findings, names):
 
     for name, fields, rows, count in raw_tables(data, ledger, include_gl=False):
         raw = book.create_sheet(name)
-        format_headers(raw, 1, fields)
+        format_headers(raw, 1, field_labels(fields))
         raw.freeze_panes = "B2"
         for col in range(1, len(fields) + 1):
             raw.column_dimensions[get_column_letter(col)].width = 23

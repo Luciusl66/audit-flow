@@ -17,6 +17,7 @@ from core.fill_workpaper import (
     SUMMARY, SUMMARY_FIRST, SUMMARY_LABELS,
 )
 from core.schema import GL_FIELDS, GL_SHEET, PRIOR_TB_SHEET, TB_SHEET, ZERO
+from core.workbook_text import field_labels
 from core.workpaper_data import PERCENT_FORMAT, RAW_PRIOR_FIELDS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,7 +29,7 @@ TB_HEADERS = ("科目编码", "科目名称", "科目级次", "余额方向", "�
 GL_HEADERS = ("记账日期", "凭证号", "摘要", "科目编码", "借方金额", "贷方金额", "往来单位")
 PRIOR_HEADERS = ("科目编码", "科目名称", "上年审定借方", "上年审定贷方", "往来单位")
 DEMO_TEMPLATES = {
-    "1002": "cash_template.xlsx", "1122": "counterparty_template.xlsx", "6001": "revenue_template.xlsx",
+    "1122": "counterparty_template.xlsx", "6001": "revenue_template.xlsx",
     "1601": "fixed_assets_template.xlsx", "2221": "tax_template.xlsx",
 }
 
@@ -67,8 +68,8 @@ def raw_sum(column):
     # Match the prefixed account_key in hidden column L, level 1 in C and an empty
     # aux_name in K. ACCOUNT_CODE excludes *, ? and ~ from the input in B3.
     return (
-        f'SUMIFS(Raw_TB!${column}:${column},Raw_TB!$L:$L,"{ACCOUNT_KEY_PREFIX}"&$B$3,'
-        'Raw_TB!$C:$C,1,Raw_TB!$K:$K,"")'
+        f'SUMIFS({TB_SHEET}!${column}:${column},{TB_SHEET}!$L:$L,"{ACCOUNT_KEY_PREFIX}"&$B$3,'
+        f'{TB_SHEET}!$C:$C,1,{TB_SHEET}!$K:$K,"")'
     )
 
 
@@ -89,8 +90,9 @@ def template(path):
         style = summary.cell(5, 2)._style
         summary.cell(5, column, label)._style = style
     key = f'"{ACCOUNT_KEY_PREFIX}"&$B$3'
-    previous = f"SUMIFS(Raw_Prior_TB!$C:$C,Raw_Prior_TB!$G:$G,{key})-SUMIFS(Raw_Prior_TB!$D:$D,Raw_Prior_TB!$G:$G,{key})"
-    summary["D6"] = f'=IF(COUNTIF(Raw_Prior_TB!$G:$G,{key})=0,"",ROUND({previous},2))'
+    previous = (f"SUMIFS({PRIOR_TB_SHEET}!$C:$C,{PRIOR_TB_SHEET}!$G:$G,{key})"
+                f"-SUMIFS({PRIOR_TB_SHEET}!$D:$D,{PRIOR_TB_SHEET}!$G:$G,{key})")
+    summary["D6"] = f'=IF(COUNTIF({PRIOR_TB_SHEET}!$G:$G,{key})=0,"",ROUND({previous},2))'
     summary["E6"] = '=IF(D6="","",ROUND(B11-D6,2))'
     summary["F6"] = '=IF(OR(D6="",D6=0),"",E6/ABS(D6))'
     summary["D6"].number_format = summary["E6"].number_format = AMOUNT_FORMAT
@@ -98,7 +100,7 @@ def template(path):
     preset = (
         f"=ROUND({raw_sum('E')}-{raw_sum('F')},2)", f"=ROUND({raw_sum('G')},2)", f"=ROUND({raw_sum('H')},2)",
         f"=ROUND({raw_sum('I')}-{raw_sum('J')},2)",
-        '=ROUND(SUMIFS(AJE!$B:$B,AJE!$A:$A,"应收账款"),2)', "=ROUND(B9+B10,2)",
+        f'=ROUND(SUMIFS({AJE}!$B:$B,{AJE}!$A:$A,"应收账款"),2)', "=ROUND(B9+B10,2)",
     )
     for index, (name, formula) in enumerate(zip(SUMMARY_LABELS, preset, strict=True), 6):
         summary.cell(index, 1, name).font = font(bold=index >= 9)
@@ -134,7 +136,7 @@ def template(path):
             total.number_format = AMOUNT_FORMAT
     detail["A6"], detail["A7"] = "{{DATA_START}}", "{{TOTAL}}"
     detail["C6"], detail["D6"], detail["E6"], detail["F6"] = (
-        "=ROUND(Raw_TB!E2-Raw_TB!F2,2)", "=Raw_TB!G2", "=Raw_TB!H2", "=ROUND(C6+D6-E6,2)",
+        f"=ROUND({TB_SHEET}!E2-{TB_SHEET}!F2,2)", f"={TB_SHEET}!G2", f"={TB_SHEET}!H2", "=ROUND(C6+D6-E6,2)",
     )
     title(adjustments, "审计调整")
     columns(adjustments, (18, 20, 36))
@@ -154,7 +156,7 @@ def template(path):
     ):
         sheet = book.create_sheet(name)
         columns(sheet, widths)
-        headers(sheet, 1, fields)
+        headers(sheet, 1, field_labels(fields))
         sheet.freeze_panes = "B2"
         sheet.sheet_properties.tabColor = "CFAE7F"
         if name == TB_SHEET:
@@ -228,11 +230,11 @@ def batch_template(path, config):
             position = cell_range(cell)
             anchor(book, key, sheet, f"${get_column_letter(position.min_col)}${position.min_row}")
         for col, field in enumerate(labels, 1):
-            if field in {"account_key", "balance_key", "detail_key", "month"}:
+            if field in field_labels(("account_key", "balance_key", "detail_key", "month", "owner_key")):
                 sheet.column_dimensions[get_column_letter(col)].hidden = True
         if spec.get("role") == "summary":
             sheet["A3"] = "上年审定数"
-            sheet["B3"] = '=IF(COUNTA(Raw_Prior_TB!$A:$A)>1,"已提供","未提供")'
+            sheet["B3"] = f'=IF(COUNTA({PRIOR_TB_SHEET}!$A:$A)>1,"已提供","未提供")'
         if name == AJE:
             sheet["A3"] = "按审定表口径填入已复核调整。正数增加审定数。"
             area = cell_range(spec["data"])

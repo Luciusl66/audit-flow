@@ -128,7 +128,7 @@ class RecalculationDiagnosticsTest(unittest.TestCase):
             controls = dict.fromkeys(TB_AMOUNT_FIELDS, (ZERO, ZERO, ZERO))
             gates = tuple(Gate("校验", "") for _ in range(4))
             write_report(book, gates, controls, (None, None, None), calculation)
-            self.assertEqual(book[REPORT]["E4"].value, calculation.note)
+            self.assertEqual(book[REPORT]["E4"].value, "电子表格原生重算: 引擎运行超时")
         finally:
             book.close()
 

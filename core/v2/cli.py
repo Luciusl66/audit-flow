@@ -5,11 +5,12 @@ from uuid import uuid4
 import warnings
 
 from adapters.declarative import NAMES, propose, check_profile
-from core.schema import AuditError, account_code
+from core.schema import AuditError
 from core.v2.boundary import ROOT, local, protected_root, read_json, require
 from core.v2.demo import demo
 from core.v2.workflow import import_pack, run, unpack
 from core.v2.templates import LABELS
+from core.v2.report_items import COMPONENTS, binding, identity
 
 
 def ask(prompt):
@@ -39,8 +40,19 @@ def confirm_plan(pos, name, plan):
                   {LABELS[k][0]: v for k, v in spec["columns"].items()})
     if not yes("已核对空白写入区和公式，同意保留整本结构并仅填 A 类页"):
         return None
-    codes = ask("填写本工作簿一级科目编码，逗号分隔，全部填写 ALL")
-    return "ALL" if codes == "ALL" else [account_code(k) for k in codes.split(",")]
+    index, item = identity(name)
+    print("底稿索引（仅展示）", safe_label(index), "报表项目候选", safe_label(item))
+    names = list(COMPONENTS.get(item, (item,))) if item else []
+    if names:
+        print("建议按名称归集", safe_label("、".join(names)))
+    answer = ask("确认候选请填 YES，或填写 报表项目=一级科目名称,一级科目名称。全账通用表填 ALL")
+    if answer == "ALL":
+        return "ALL"
+    if answer == "YES":
+        return binding(item, names)
+    require("=" in answer, "请按名称确认科目范围，不能使用底稿索引。")
+    item, text = answer.split("=", 1)
+    return binding(item, text.replace("，", ",").split(","))
 
 
 def wizard(root):

@@ -90,7 +90,7 @@ class BaseFiller(ABC):
         return sum_by_key(TB_SHEET, column, "N", f'"{group}"', len(self.data.tb))
 
     def add_group(self, rows):
-        key = f"grp:{len(self.detail_keys) + 1}"
+        key = f"归集：{len(self.detail_keys) + 1}"
         self.detail_keys.update((line, key) for line, _ in rows)
         return key
 
@@ -142,7 +142,7 @@ class BaseFiller(ABC):
         self.writer.grid(spec, spec.data.min_row, spec.data.min_col, [(code,) for code in self.codes])
         codes, amounts = (get_column_letter(spec.data.min_col + offset) for offset in (0, 1))
         first, last = spec.data.min_row, spec.data.max_row
-        return f"AJE!${codes}${first}:${codes}${last}", f"AJE!${amounts}${first}:${amounts}${last}"
+        return f"{AJE}!${codes}${first}:${codes}${last}", f"{AJE}!${amounts}${first}:${amounts}${last}"
 
     def fill_summary(self):
         section = self.writer.reserve("summary", len(self.codes))

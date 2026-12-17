@@ -15,6 +15,7 @@ from core.excel_writer import literal
 from core.reconcile import gates_passed
 from core.v2.boundary import digest, entries, local, require
 from core.v2.model import paper, preflight
+from core.v2.report_items import aggregate, by_name
 from core.v2.templates import C, analyze, render, sources
 
 
@@ -123,9 +124,16 @@ def run(root, paths, cfg, payload):
         for i, (b, blob) in enumerate(books, 1):
             plan = b["plan"]
             roots = list(ledger.current.roots) if b["subjects"] == "ALL" else b["subjects"]
+            mapping = roots if isinstance(roots, dict) else None
+            if mapping:
+                roots = by_name(ledger, mapping)
+                for code in roots:
+                    audit.append((i, mapping["item"], f"一级科目 {code} {ledger.name(code)}"))
             require(isinstance(roots, list) and len(set(roots)) == len(roots), "底稿科目范围无效。")
             covered.update(roots)
             schedules = {kind: tuple(paper(ledger, imported.lines, kind, roots)) for kind in ("summary", "detail")}
+            if mapping:
+                schedules["item"] = (aggregate(mapping["item"], schedules["summary"]),)
             scratch = stage / str(i)
             scratch.mkdir()
             output, count, checks = render(blob, plan, schedules, scratch)

@@ -14,6 +14,7 @@ from core.accounts import Ledger
 from core.blueprint import load_blueprints
 from core.excel_writer import ExcelWriter
 from core.fillers import make_filler
+from core.pipeline.subjects import DATA_ONLY_WRITERS
 from core.schema import ZERO
 from run import ROOT, select_subjects
 
@@ -35,6 +36,10 @@ def benchmark(rows, subjects):
         try:
             ledger = Ledger(data)
             selected, _, _ = select_subjects(subjects, load_blueprints(), ledger)
+            native_only = [code for code, (blueprint, _) in selected.items() if blueprint.archetype in DATA_ONLY_WRITERS]
+            selected = {code: spec for code, spec in selected.items() if code not in native_only}
+            if not selected:
+                raise ValueError("The staging benchmark excludes templates that require native Excel.")
             for index, (blueprint, accounts) in enumerate(selected.values()):
                 scratch = Path(directory) / str(index)
                 scratch.mkdir()
@@ -49,7 +54,7 @@ def benchmark(rows, subjects):
             _, peak = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
-    return {"gl_rows": rows, "subjects": list(selected), "seconds": round(elapsed, 3),
+    return {"gl_rows": rows, "subjects": list(selected), "native_only_skipped": native_only, "seconds": round(elapsed, 3),
             "peak_python_mib": round(peak / 2**20, 2), "xlsx_bytes": size,
             "formula_control_sha256": digest.hexdigest()}
 

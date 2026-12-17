@@ -8,7 +8,8 @@ from openpyxl.utils import get_column_letter
 
 from core.accounts import net_sides
 from core.fill_workpaper import DETAIL, SUMMARY, literal
-from core.schema import CENT, PRIOR_AMOUNT_FIELDS, PRIOR_TB_SHEET, TB_AMOUNT_FIELDS, ZERO
+from core.schema import CENT, PRIOR_AMOUNT_FIELDS, PRIOR_TB_SHEET, TB_AMOUNT_FIELDS, TB_SHEET, ZERO
+from core.workbook_text import FIELD_LABELS, RECALC_ENGINES, STATUS_TEXT, explanation, position_label
 
 REPORT = "00_自动勾稽与校验报告"
 DIFF_FORMAT = '#,##0.00;(#,##0.00);0.00'
@@ -91,7 +92,7 @@ def opening_differences(ledger):
         if opening == previous or (opening in (None, ZERO) and previous in (None, ZERO)):
             continue
         if current:
-            source, name = f"Raw_TB!{current[0]}", data.tb[current[0] - 2].account_name
+            source, name = f"{TB_SHEET}!{current[0]}", data.tb[current[0] - 2].account_name
         else:
             source, name = f"{PRIOR_TB_SHEET}!{prior[0]}", data.prior_tb[prior[0] - 2].account_name
         result.append(OpeningDifference(code, name, auxiliary, source, opening, previous))
@@ -267,32 +268,32 @@ def run_gates(data, source, coverage, layout, actual, calculation):
 
 def money(value):
     if value is None:
-        return "N/A"
+        return "未取得"
     return f"{value:.2f}" if value == value.quantize(Decimal("0.01")) else format(value, "f")
 
 
 def console_lines(gates, controls, balances, *, show_amounts):
-    lines = [f"GATE {index} {gate.status}" + (f" ({gate.skipped})" if gate.skipped else "")
-             + f" | {gate.name[3:]} | errors={gate.failed} warnings={gate.warnings}"
+    lines = [f"门禁 {index} {STATUS_TEXT[gate.status]}" + (f"（{gate.skipped}）" if gate.skipped else "")
+             + f" | {gate.name[3:]} | 异常={gate.failed} 告警={gate.warnings}"
              for index, gate in enumerate(gates, 1)]
     if show_amounts:
-        totals = [f"  {name}: raw={money(raw)} standard={money(standard)} diff={money(diff)}"
+        totals = [f"  {FIELD_LABELS[name]} | 原始合计={money(raw)} 标准合计={money(standard)} 差额={money(diff)}"
                   for name, (raw, standard, diff) in controls.items()]
         lines[1:1] = totals
         if balances is not None:
             summary, detail, root = balances
             difference = summary - detail if summary is not None and detail is not None else None
             root_diff = detail - root if detail is not None and root is not None else None
-            lines.insert(3 + len(totals), f"  unaudited={money(summary)} detail={money(detail)} raw_level_1={money(root)} "
-                         f"unaudited_minus_detail={money(difference)} detail_minus_raw={money(root_diff)}")
+            lines.insert(3 + len(totals), f"  未审数={money(summary)} 明细={money(detail)} 一级科目={money(root)} "
+                         f"未审数与明细差额={money(difference)} 明细与一级科目差额={money(root_diff)}")
         if len(gates) >= 5:
             for position, issue, difference, _ in gates[4].findings:
-                lines.append(f"  {position} | {issue} | diff={money(difference)}")
-    lines.append("PASS" if gates_passed(gates) else "FAILED")
+                lines.append(f"  {position_label(position)} | {explanation(issue)} | 差额={money(difference)}")
+    lines.append("通过" if gates_passed(gates) else "未通过")
     return lines
 
 
-BATCH_COMPARISON_HEADERS = ("审定表控制数", "明细表控制数", "Raw_TB 控制数", "审定表－明细表", "明细表－Raw_TB")
+BATCH_COMPARISON_HEADERS = ("审定表控制数", "明细表控制数", "科目余额表控制数", "审定表－明细表", "明细表－科目余额表")
 
 
 def write_report(book, gates, controls, balances, calculation, *, comparison_headers=None):
@@ -302,28 +303,28 @@ def write_report(book, gates, controls, balances, calculation, *, comparison_hea
     passed = gates_passed(gates)
     sheet.append([])
     sheet.append(["自动勾稽与校验报告"])
-    sheet.append(["总体结论", "PASS" if passed else "FAILED"])
-    sheet.append(["重算后端", calculation.backend, None, "记录生成时的校验结果。编辑底稿后应重新复核。",
-                  calculation.note or None])
+    sheet.append(["总体结论", "通过" if passed else "未通过"])
+    sheet.append(["重算方式", RECALC_ENGINES.get(calculation.backend, "本地重算"), None,
+                  "记录生成时的校验结果。编辑底稿后应重新复核。", explanation(calculation.note) or None])
     sheet.append([])
     sheet.append(["门禁", "结果", "异常数", "告警数", "检查范围"])
     for gate in gates:
-        status = f"{gate.status} ({gate.skipped})" if gate.skipped else gate.status
-        sheet.append([gate.name, status, gate.failed, gate.warnings, gate.scope])
+        status = STATUS_TEXT[gate.status] + (f"（{explanation(gate.skipped)}）" if gate.skipped else "")
+        sheet.append([explanation(gate.name), status, gate.failed, gate.warnings, explanation(gate.scope)])
     if len(gates) == 4:
         sheet.append([])
-    sheet.append(["TB 金额字段", "原始合计", "标准合计", "差额", "比较口径"])
+    sheet.append(["金额字段", "原始合计", "标准合计", "差额", "比较口径"])
     for name, (raw, standard, diff) in controls.items():
-        sheet.append([name, raw, standard, diff, "差额须为 0.00"])
+        sheet.append([FIELD_LABELS[name], raw, standard, diff, "差额须为 0.00"])
         for cell in sheet[sheet.max_row][1:4]:
             cell.number_format = DIFF_FORMAT
     sheet.append([])
     if balances is None:
-        sheet.append(["Master TB 借贷试算"])
-        sheet.append(["各阶段借贷差额及平衡校验见 Master_TB 工作表。"])
+        sheet.append(["项目借贷试算"])
+        sheet.append(["各阶段借贷差额及平衡校验见项目总试算平衡表。"])
     else:
-        sheet.append(comparison_headers or ["审定表未审数", "明细表期末合计", "Raw_TB 一级期末净额",
-                                           "审定表－明细表", "明细表－Raw_TB"])
+        sheet.append(comparison_headers or ["审定表未审数", "明细表期末合计", "科目余额表一级期末净额",
+                                           "审定表－明细表", "明细表－科目余额表"])
         summary, detail, root = balances
         sheet.append([summary, detail, root, summary - detail if summary is not None and detail is not None else None,
                       detail - root if detail is not None and root is not None else None])
@@ -333,8 +334,9 @@ def write_report(book, gates, controls, balances, calculation, *, comparison_hea
     sheet.append(["位置或科目", "门禁", "类别", "差异", "问题说明"])
     for number, gate in enumerate(gates, 1):
         for position, message, difference, warning in gate.findings:
-            sheet.append([None, number, "告警" if warning else "异常", difference, message])
-            literal(sheet.cell(sheet.max_row, 1), position)
+            sheet.append([None, number, "告警" if warning else "异常", difference, explanation(message)])
+            shown_position = FIELD_LABELS.get(position, position) if isinstance(position, str) else position
+            literal(sheet.cell(sheet.max_row, 1), position_label(shown_position))
             if difference is not None:
                 sheet.cell(sheet.max_row, 4).number_format = DIFF_FORMAT
         omitted = gate.failed - sum(not warning for *_, warning in gate.findings)
@@ -357,7 +359,7 @@ def write_report(book, gates, controls, balances, calculation, *, comparison_hea
             cell.fill = PatternFill("solid", fgColor="263F56")
             cell.font = Font(name="Microsoft YaHei", size=10, bold=True, color="FFFFFF")
     for cell in (sheet["B3"], *(sheet[f"B{row}"] for row in range(7, 7 + len(gates)))):
-        if cell.value == "FAILED":
+        if cell.value == "未通过":
             cell.fill = PatternFill("solid", fgColor="FCE4D9")
             cell.font = Font(name="Microsoft YaHei", size=10, bold=True, color="9C2D1C")
     sheet.freeze_panes = "B7"

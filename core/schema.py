@@ -5,14 +5,16 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 import re
 
-TB_SHEET = "Raw_TB"
-GL_SHEET = "Standard_GL"
-PRIOR_TB_SHEET = "Raw_Prior_TB"
+TB_SHEET = "标准科目余额表"
+GL_SHEET = "标准序时账"
+PRIOR_TB_SHEET = "标准上年审定余额表"
 ZERO = Decimal("0.00")
 CENT = Decimal("0.01")
 MAX_AMOUNT = Decimal("9999999999999.99")
 TB_AMOUNT_FIELDS = ("open_debit", "open_credit", "period_debit", "period_credit", "close_debit", "close_credit")
 PRIOR_AMOUNT_FIELDS = ("prior_audited_debit", "prior_audited_credit")
+AR_BUCKETS = ("1年以内", "1-2年", "2-3年", "3-4年", "4-5年", "5年以上")
+PREPAYMENT_BUCKETS = ("1年以内", "1-2年", "2-3年", "3年以上")
 DIRECTIONS = {"借": "借", "贷": "贷", "平": "平", "借方": "借", "贷方": "贷", "DEBIT": "借", "CREDIT": "贷", "BALANCED": "平"}
 # Keep Excel SUMIFS wildcard characters (*, ?, ~) out of normalized account codes.
 ACCOUNT_CODE = re.compile(r"[A-Z0-9][A-Z0-9._/-]{0,63}", re.ASCII)
@@ -60,6 +62,16 @@ class StandardPriorTB:
     aux_name: str | None = None
 
 
+@dataclass(frozen=True)
+class ReceivableEvidence:
+    """Optional source fields accompanying one identified Standard_TB row."""
+
+    party_code: str | None = None
+    opening: tuple[Decimal, ...] | None = None
+    closing: tuple[Decimal, ...] | None = None
+    nature: str | None = None
+
+
 TB_FIELDS = tuple(field.name for field in fields(StandardTB))
 # Existing source tabs use these seven columns. Profit schedules append the classification.
 GL_FIELDS = tuple(field.name for field in fields(StandardGL)[:-1])
@@ -71,6 +83,9 @@ class StandardData:
     tb: tuple[StandardTB, ...]
     gl: tuple[StandardGL, ...]
     prior_tb: tuple[StandardPriorTB, ...] | None = None
+    security_mapping: dict[tuple[str, str | None], tuple[str, str, str]] | None = None
+    receivable_evidence: dict[int, ReceivableEvidence] | None = None
+    prepayment_evidence: dict[int, ReceivableEvidence] | None = None
 
 
 def text_value(value, *, optional=False) -> str:

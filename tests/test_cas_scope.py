@@ -79,7 +79,7 @@ class CasScopeTest(unittest.TestCase):
     def test_two_observations_generate_one_master_candidate_per_source(self):
         credit = Decimal("12.00")
         data = StandardData(tuple(balance("1122", credit=credit, party=name) for name in ("甲", "乙")), ())
-        groups = tuple(CounterpartyGroup("1122", name, f"Raw_TB!{line}", -credit, "debit")
+        groups = tuple(CounterpartyGroup("1122", name, f"标准科目余额表!{line}", -credit, "debit")
                        for line, name in enumerate(("甲", "乙"), 2))
         routed = scan_routed(data, ("1122",)).as_report()
         report = routed.merge(*scan_counterparties(groups, "1122", quantify=False))
@@ -90,7 +90,7 @@ class CasScopeTest(unittest.TestCase):
             report.write(book)
             self.assertEqual(book[CAS_SHEET]["B3"].value, 4)
             self.assertEqual(book[PROPOSALS].max_row, 7)
-            self.assertEqual([cell.value for cell in book[PROPOSALS]["A"][5:]], ["Raw_TB!2", "Raw_TB!3"])
+            self.assertEqual([cell.value for cell in book[PROPOSALS]["A"][5:]], ["标准科目余额表第2行", "标准科目余额表第3行"])
             self.assertIsNone(book[PROPOSALS]["G6"].value)
 
     def test_master_reports_cross_subject_voucher_once_and_identifies_the_source(self):
@@ -126,7 +126,7 @@ class CasScopeTest(unittest.TestCase):
         self.assertEqual(len(candidates), 3)
         self.assertIn(other, candidates)
         self.assertEqual({item.group_sources: item.balance for item in candidates if item.group_sources},
-                         {("Raw_TB!2", "Raw_TB!4"): Decimal("-11.00"), ("Raw_TB!3",): Decimal("-7.00")})
+                         {("标准科目余额表!2", "标准科目余额表!4"): Decimal("-11.00"), ("标准科目余额表!3",): Decimal("-7.00")})
 
     def test_master_includes_unselected_voucher_evidence_without_unselected_proposals(self):
         entries = (StandardGL(date(2026, 1, 1), "V1", "", "6001", ZERO, Decimal("11.00"), ""),)
@@ -155,7 +155,7 @@ class CasScopeTest(unittest.TestCase):
         with closing(Workbook()) as book:
             report.write(book)
             self.assertEqual(book[CAS_SHEET]["B3"].value, 0)
-            self.assertEqual(book[CAS_SHEET]["A9"].value, rule_id)
+            self.assertEqual(book[CAS_SHEET]["A9"].value, "使用权资产原价余额方向")
             self.assertIn("1601.01", book[CAS_SHEET]["C9"].value)
         with_parent = replace(data, tb=(balance("1601"), *data.tb))
         confirmed = scan_routed(with_parent, ("1601", *codes), account_names=names, complete_vouchers=True)

@@ -14,6 +14,7 @@ from core.excel_writer import finish_openpyxl, literal
 from core.recalc import formulas
 from core.v2.boundary import digest, entries, inspect_xlsx, local, require
 from core.v2.formula import evaluate
+from core.v2.report_items import is_reference, ordered_rows
 
 C = re.compile("检查|函证|监盘|盘点|抽查|测试|控制|合同|分摊|BOM|结论表|程序表|账龄|评估|核查|清单|凭证|抽样", re.I)
 B = re.compile("测算|折旧|利息|摊销|资产卡片|单项资产|固定资产明细")
@@ -21,7 +22,7 @@ TITLES = {"summary": ("导引表", "审定表", "引导表", "余额汇总表"),
           "detail": ("余额明细表", "发生额明细表", "科目明细表", "明细表", "明细清单表")}
 LABELS = {
     "code": ("科目编码", "科目代码", "科目编号", "会计科目编码"),
-    "name": ("科目名称", "会计科目", "项目名称", "明细项目"),
+    "name": ("科目名称", "会计科目", "项目名称", "明细项目", "项目", "科目"),
     "aux": ("往来单位", "辅助核算", "辅助项目", "客商"),
     "opening": ("期初余额", "期初未审数", "年初余额", "期初未审余额"),
     "debit": ("本期借方", "本期借方发生额", "借方发生额", "本期发生额借方"),
@@ -42,6 +43,8 @@ def sources(root, paths):
         stack = [path]
         while stack:
             path = stack.pop()
+            if is_reference(path.relative_to(root)):
+                continue
             if path.is_dir():
                 stack.extend(local(root, p.relative_to(root).as_posix()) for p in sorted(path.iterdir(), reverse=True))
                 continue
@@ -49,6 +52,8 @@ def sources(root, paths):
             if path.suffix.lower() == ".zip":
                 with ZipFile(path) as archive:
                     for part in entries(archive):
+                        if is_reference(part.filename):
+                            continue
                         require(part.filename.lower().endswith((".xlsx", ".xls")), "压缩包仅允许 Excel 模板。")
                         count += 1
                         size += part.file_size
@@ -87,11 +92,11 @@ def classify(sheet, filename):
                 continue
             fields = [LOOKUP.get(v) for v in labels]
             cols = {k: i for i, k in enumerate(fields, 1) if k}
-            if "code" in cols and ("closing" in cols or {"debit", "credit"} <= cols.keys()):
+            if ("code" in cols or "name" in cols) and ("closing" in cols or {"debit", "credit"} <= cols.keys()):
                 require(len(cols) == sum(bool(v) for v in fields), "模板列存在多个候选。")
                 candidates.append((end, cols))
     if not candidates:
-        return {"class": "C", "reason": "缺少编码或可用金额列"}
+        return {"class": "C", "reason": "缺少科目标识或可用金额列"}
     end, cols = max(candidates, key=lambda c: len(c[1]))
     require(all((e, m) == (end, cols) for e, m in candidates if len(m) == len(cols)), "存在多个数据区域。")
     totals = [i for i in range(end+1, sheet.max_row+1)
@@ -136,17 +141,30 @@ def render(blob, plan, schedules, folder):
             sheet = book[name]
             start, total = spec["start"], spec["total"]
             rows = schedules[spec["kind"]]
-            require(rows and (total is None or start+len(rows) <= total), "空白行不足，不移动合计或引用。")
             cols = spec["columns"]
+            preserve = set()
+            if total and "name" in cols and "item" in schedules and spec["kind"] == "summary":
+                labels = [sheet.cell(i, cols["name"]).value for i in range(start, total)]
+                if any(v is not None for v in labels):
+                    rows = ordered_rows(labels, schedules)
+                    preserve = {cols[k] for k in ("name", "code") if k in cols}
+            if "code" not in cols and not preserve:
+                require("item" in schedules, "无科目编码列的模板须按项目名称确认映射。")
+                if spec["kind"] == "summary":
+                    rows = schedules["item"]
+            require(rows and (total is None or start+len(rows) <= total), "空白行不足，不移动合计或引用。")
             if total is None and start+len(rows)-1 > sheet.max_row:
                 require(not before and not sheet.print_area and not sheet.auto_filter.ref,
                         "含公式或引用的模板不能自动向下追加。")
             if total:
                 require(not any(sheet.row_dimensions[i].hidden for i in range(start, total)), "数据区包含隐藏行。")
                 for i in range(start, total):
-                    require(all(c.value is None or c.data_type == "f" for c in sheet[i]), "模板明细区已有记录。")
+                    require(all(c.value is None or c.data_type == "f" or c.column in preserve for c in sheet[i]),
+                            "模板明细区已有记录。")
             for i, row in enumerate(rows, start):
                 for field, col in cols.items():
+                    if col in preserve:
+                        continue
                     cell = sheet.cell(i, col)
                     value = getattr(row, field)
                     require(not isinstance(cell, MergedCell) and cell.coordinate not in sheet.merged_cells,

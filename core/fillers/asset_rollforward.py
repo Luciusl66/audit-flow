@@ -32,9 +32,9 @@ class AssetRollforward(BaseFiller):
                                     f"{label}备抵余额超过原值", excess))
                 exceeded = True
         opening, closing = (net.cell(i, net.first) for i in (2, 5))
-        body.append(f'=IF(OR({opening}<0,{closing}<0),"FAILED","PASS")')
+        body.append(f'=IF(OR({opening}<0,{closing}<0),"未通过","通过")')
         totals.append(f"={net.cell(6, net.first)}")
         self.fill_section(net, [tuple(body)], totals)
-        self.control(net, 6, net.first, "FAILED" if exceeded else "PASS", "备抵上限公式与 TB 比较结果不一致")
+        self.control(net, 6, net.first, "未通过" if exceeded else "通过", "备抵上限公式与科目余额表比较结果不一致")
         self.control(net, 5, net.total, self.comparison_amount(), "资产净值与 TB 原值及备抵净额不一致")
         return net.position(5, net.total)

@@ -22,6 +22,7 @@ from core.excel_writer import (
 )
 from core.recalc import equivalent_formula, formulas
 from core.schema import AuditError, GL_FIELDS, GL_SHEET, PRIOR_TB_SHEET, TB_SHEET
+from core.workbook_text import field_labels
 from core.workpaper_data import ACCOUNT_KEY_PREFIX, AJE, AMOUNT_FIELDS, AMOUNT_FORMAT, RAW_PRIOR_FIELDS, RAW_TB_FIELDS, TABLE_FORMATS, prior_records
 
 DETAIL = "应收账款明细表"
@@ -128,7 +129,7 @@ def prepare_layout(book, blueprint, data, coverage):
         raise AuditError("应收明细超出底稿蓝图行数上限。")
     for spec, names, records in tables(blueprint, data):
         if (spec.data.min_row != 2 or spec.data.min_col != 1 or spec.data.max_col != len(names)
-                or spec.headers != ((CellRange(f"A1:{get_column_letter(len(names))}1"), names),)):
+                or spec.headers != ((CellRange(f"A1:{get_column_letter(len(names))}1"), field_labels(names)),)):
             raise AuditError("底层模板表的标准字段位置与底稿蓝图不兼容。")
         sheet = book[spec.name]
         if any(cell.value is not None for row in sheet.iter_rows(min_row=2) for cell in row):
@@ -146,7 +147,7 @@ def detail_values(data, coverage, layout):
     for row, source in enumerate(coverage.detail_rows, layout.detail_start):
         record = data.tb[source - 2]
         yield (record.account_code, record.aux_name or record.account_name,
-               f"=ROUND(Raw_TB!E{source}-Raw_TB!F{source},2)", f"=Raw_TB!G{source}", f"=Raw_TB!H{source}",
+               f"=ROUND({TB_SHEET}!E{source}-{TB_SHEET}!F{source},2)", f"={TB_SHEET}!G{source}", f"={TB_SHEET}!H{source}",
                f"=ROUND(C{row}+D{row}-E{row},2)")
 
 

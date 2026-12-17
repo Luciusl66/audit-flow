@@ -53,7 +53,7 @@ def parse_args(argv):
                         help="底稿写入引擎，默认 openpyxl")
     parser.add_argument("--recalc", choices=("auto", "libreoffice", "xlwings"), default="auto")
     parser.add_argument("--timeout", type=positive_integer, default=120, help="每次 Excel 原生写入或重算的超时秒数")
-    parser.add_argument("--out", help="单份底稿的 ASCII XLSX 文件名")
+    parser.add_argument("--out", help="确认单份底稿的标准文件名，例如 4100货币资金.xlsx")
     parser.add_argument("--local-amounts", action="store_true", help="仅供本地数据持有人输出真实输入的金额证据")
     parser.add_argument("--cas-routed", action="store_true", help="启用按科目路由的 CAS 筛查")
     parser.add_argument("--complete-vouchers", action="store_true", help="确认凭证已核对完整")
@@ -132,8 +132,8 @@ def generate(args):
         ar_account = account_code(args.ar_account if args.ar_account is not None else adapter.ar_account)
     except ValueError:
         raise AuditError("应收一级科目编码无效。") from None
-    if args.out and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}\.xlsx", args.out):
-        raise AuditError("输出名称须为不含路径的 ASCII XLSX 文件名。")
+    if args.out and not re.fullmatch(r"[0-9]{4}[\u3400-\u9fff（）]{1,40}\.xlsx?", args.out):
+        raise AuditError("输出名称须由底稿编号和中文报表项目组成，例如 4100货币资金.xlsx。")
     if args.out and args.out.casefold() == MASTER_FILE.casefold():
         raise AuditError("输出名称与 Master TB 保留文件名冲突。")
     show_amounts = tb_kind == "mock" or args.local_amounts

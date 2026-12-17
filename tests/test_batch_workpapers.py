@@ -107,7 +107,7 @@ class BatchWorkpaperTest(unittest.TestCase):
                             for row in (detail, equity))
         extra_prior = StandardPriorTB(extra.account_code, extra.account_name, extra.close_debit, ZERO, extra.aux_name)
         for tb, prior, sheet in (
-            ((extra, detail, equity), clean_prior, "Raw_TB"),
+            ((extra, detail, equity), clean_prior, "标准科目余额表"),
             ((detail, equity), (extra_prior, *clean_prior), PRIOR_TB_SHEET),
         ):
             with self.subTest(sheet=sheet):
@@ -152,7 +152,7 @@ class BatchWorkpaperTest(unittest.TestCase):
             with ExcelWriter("openpyxl", load_blueprints()["6001"], Path(directory), 30) as writer:
                 layout = make_filler(writer, Ledger(changed), ("6001",)).populate()
                 self.assertEqual([(position, amount) for position, _, amount in layout.issues],
-                                 [("Standard_GL / 6001", cent)] * 2 + [("Standard_GL / 6001.01", cent)] * 2)
+                                 [("标准序时账 / 6001", cent)] * 2 + [("标准序时账 / 6001.01", cent)] * 2)
 
     def test_gl_detects_turnover_moved_between_details_with_same_total(self):
         data = demo_data()
@@ -162,7 +162,7 @@ class BatchWorkpaperTest(unittest.TestCase):
             with ExcelWriter("openpyxl", load_blueprints()["6001"], Path(directory), 30) as writer:
                 layout = make_filler(writer, Ledger(replace(data, gl=reallocated)), ("6001",)).populate()
                 self.assertEqual([(position, amount) for position, _, amount in layout.issues],
-                                 [("Standard_GL / 6001.01", -voucher.credit), ("Standard_GL / 6001.02", voucher.credit)])
+                                 [("标准序时账 / 6001.01", -voucher.credit), ("标准序时账 / 6001.02", voucher.credit)])
 
     def test_gl_only_compares_available_grain_when_all_postings_are_at_root(self):
         data = demo_data()
@@ -219,10 +219,10 @@ class BatchWorkpaperTest(unittest.TestCase):
             subject = scratch / "subject.xlsx"
             subject.write_bytes(b"synthetic subject")
             master = scratch / "master.xlsx"
-            staged = ((subject, "1122_workpaper.xlsx"), (master, MASTER_FILE))
+            staged = ((subject, "4220应收账款.xlsx"), (master, MASTER_FILE))
             with self.assertRaises(FileNotFoundError):
                 publish_batch(output, staged, True, scratch)
-            self.assertEqual(list(output.glob("run_*")), [])
+            self.assertEqual(list(output.glob("批次_*")), [])
             self.assertEqual(list(output.glob("*.xlsx")), [existing])
             self.assertEqual(existing.read_bytes(), b"previous synthetic output")
 
@@ -235,11 +235,11 @@ class BatchWorkpaperTest(unittest.TestCase):
                 first, second = scratch / "subject.xlsx", scratch / "master.xlsx"
                 first.write_bytes(b"synthetic subject")
                 second.write_bytes(b"synthetic master")
-                paths = publish_batch(output, ((first, "1122_workpaper.xlsx"), (second, MASTER_FILE)), passed, scratch)
-                batch, = output.glob("run_*")
+                paths = publish_batch(output, ((first, "4220应收账款.xlsx"), (second, MASTER_FILE)), passed, scratch)
+                batch, = output.glob("批次_*")
                 self.assertEqual(set(paths), set(batch.iterdir()))
-                suffix = ".xlsx" if passed else ".review.xlsx"
-                self.assertEqual([path.name for path in paths], [f"1122_workpaper{suffix}", f"00_Master_TB{suffix}"])
+                suffix = ".xlsx" if passed else "（待复核）.xlsx"
+                self.assertEqual([path.name for path in paths], [f"4220应收账款{suffix}", f"00项目总试算平衡表{suffix}"])
                 self.assertEqual(list(output.glob("*.xlsx")), [])
 
 
@@ -259,16 +259,24 @@ class NativeBatchWorkpaperTest(unittest.TestCase):
                   redirect_stderr(StringIO()) as stderr):
                 status = main(args)
             self.assertEqual(status, 0, f"{stderr.getvalue()}\n{stdout.getvalue()}")
-            self.assertIn("GATE 5 PASS" if expected_prior else "GATE 5 SKIPPED (未提供上年审定数)", stdout.getvalue())
-            batch, = output.glob("run_*")
+            self.assertIn("门禁 5 通过" if expected_prior else "门禁 5 未执行（未提供上年审定数）", stdout.getvalue())
+            batch, = output.glob("批次_*")
             blueprints = load_blueprints()
-            codes = blueprints if expected_prior else ("1122",)
+            codes = select_subjects("ALL", blueprints, Ledger(demo_data()))[0] if expected_prior else ("1122",)
             for code in codes:
-                path = batch / f"{code}_workpaper.xlsx"
+                path = batch / blueprints[code].output_name
                 with closing(load_workbook(path)) as book:
                     actual = formulas(book)
-                    self.assertFalse(scan(actual, read_caches(path, actual)))
+                    errors = scan(actual, read_caches(path, actual))
                     summary = book[blueprints[code].role("summary").name]
+                    if blueprints[code].archetype == "cash_sections":
+                        self.assertTrue(all(position.startswith("货币资金明细表!") and error == "#DIV/0!"
+                                            for position, error in errors))
+                        self.assertEqual(summary["C9"].value, "=货币资金明细表!N31")
+                        self.assertNotIn(CAS_SHEET, book.sheetnames)
+                        self.assertEqual(book[REPORT]["B11"].value, "通过")
+                        continue
+                    self.assertFalse(errors)
                     if blueprints[code].archetype == "gl_monthly_pivot":
                         # Prior closing balances cannot supply a comparable prior turnover.
                         for address in ("C6", "I6", "J6"):
@@ -276,20 +284,20 @@ class NativeBatchWorkpaperTest(unittest.TestCase):
                         for address in ("D6", "E6"):
                             formula = summary[address].value
                             self.assertEqual(formula.count("SUMIFS("), 2)
-                            self.assertIn("Raw_TB", formula)
-                            self.assertIn("Standard_GL", formula)
+                            self.assertIn("标准科目余额表", formula)
+                            self.assertIn("标准序时账", formula)
                     else:
                         self.assertIn("SUMIFS", summary["C6"].value)
                     self.assertEqual(book[REPORT]["B11"].value,
-                                     "PASS" if expected_prior else "SKIPPED (未提供上年审定数)")
+                                     "通过" if expected_prior else "未执行（未提供上年审定数）")
                     self.assertEqual(book[PRIOR_TB_SHEET].max_row > 1, expected_prior)
             with closing(load_workbook(batch / MASTER_FILE, data_only=True)) as book:
-                proposal, = [row for row in book[PROPOSALS].values if row[1] == "RJE 待确认"]
+                proposal, = [row for row in book[PROPOSALS].values if row[1] == "重分类调整 待确认"]
                 self.assertEqual(proposal[9:11], (75, "纳入模拟"))
-                self.assertIn("PASS", [cell.value for cell in book[MASTER_SHEET]["N"]])
+                self.assertIn("通过", [cell.value for cell in book[MASTER_SHEET]["N"]])
                 self.assertIn("本次底稿", [cell.value for cell in book[MASTER_SHEET]["C"]])
-            with closing(load_workbook(batch / "1122_workpaper.xlsx", data_only=True)) as book:
-                self.assertIn("RJE 待确认", [cell.value for cell in book[CAS_SHEET]["H"]])
+            with closing(load_workbook(batch / "4220应收账款.xlsx", data_only=True)) as book:
+                self.assertIn("重分类调整 待确认", [cell.value for cell in book[CAS_SHEET]["H"]])
                 self.assertIsNone(book["AJE"]["B6"].value)
 
 

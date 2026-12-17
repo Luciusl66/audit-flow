@@ -31,7 +31,7 @@ from run import ROOT, main
 OUTPUT = ROOT / "data" / "output"
 MOCK = ROOT / "data" / "mock"
 TB, GL = MOCK / "demo_tb.xlsx", MOCK / "demo_gl.csv"
-ARGS = ("--adapter", "demo_kingdee", "--tb", str(TB), "--gl", str(GL), "--out", "workpaper.xlsx")
+ARGS = ("--adapter", "demo_kingdee", "--tb", str(TB), "--gl", str(GL), "--out", "4220应收账款.xlsx")
 
 
 class BlueprintTest(unittest.TestCase):
@@ -331,7 +331,7 @@ class NativeExcelTest(unittest.TestCase):
             self.assertEqual(status, 0, stderr.getvalue())
             for index in range(1, 5):
                 self.assertIn(f"GATE {index} PASS", stdout.getvalue())
-            with closing(load_workbook(output / "workpaper.xlsx")) as book:
+            with closing(load_workbook(output / "4220应收账款.xlsx")) as book:
                 self.assertEqual(book.sheetnames, [spec.name for spec in blueprint.sheets])
                 self.assertIn("待核规则", [cell.value for cell in book[CAS_SHEET]["A"]])
                 self.assertEqual(blueprint.frozen_formulas(book), original_formulas)

@@ -6,10 +6,10 @@ from core.schema import (
     GL_FIELDS, GL_SHEET, PRIOR_AMOUNT_FIELDS, PRIOR_TB_FIELDS, PRIOR_TB_SHEET, TB_AMOUNT_FIELDS, TB_FIELDS, TB_SHEET,
 )
 
-AJE = "AJE"
+AJE = "审计调整"
 AMOUNT_FORMAT = '#,##0.00;(#,##0.00);"-"'
 PERCENT_FORMAT = "0.00%"
-ACCOUNT_KEY_PREFIX = "acct:"
+ACCOUNT_KEY_PREFIX = "科目："
 RAW_TB_FIELDS = (*TB_FIELDS, "account_key")
 WORK_TB_FIELDS = (*RAW_TB_FIELDS, "balance_key", "detail_key")
 RAW_PRIOR_FIELDS = (*PRIOR_TB_FIELDS, "account_key", "balance_key")

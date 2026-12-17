@@ -10,6 +10,11 @@ from core.run_lock import run_lock
 from core.schema import AuditError
 
 
+def review_name(name):
+    path = Path(name)
+    return path.with_stem(f"{path.stem}（待复核）")
+
+
 @contextmanager
 def staging_area(output, single_name):
     if single_name:
@@ -21,7 +26,7 @@ def staging_area(output, single_name):
     with run_lock(claim, busy):
         if single_name:
             approved = output / single_name
-            if any(os.path.lexists(path) for path in (approved, approved.with_suffix(".review.xlsx"))):
+            if any(os.path.lexists(path) for path in (approved, review_name(approved))):
                 raise AuditError("同名底稿或待复核底稿已存在。")
         with TemporaryDirectory(prefix=".run-", dir=output) as directory:
             yield Path(directory)
@@ -30,7 +35,7 @@ def staging_area(output, single_name):
 def publish_single(output, source, name, passed):
     destination = output / name
     if not passed:
-        destination = destination.with_suffix(".review.xlsx")
+        destination = review_name(destination)
     if os.name == "nt":
         source.rename(destination)
     else:
@@ -39,12 +44,12 @@ def publish_single(output, source, name, passed):
 
 
 def publish_batch(output, staged, passed, scratch):
-    names = [(source, Path(name) if passed else Path(name).with_suffix(".review.xlsx")) for source, name in staged]
+    names = [(source, Path(name) if passed else review_name(name)) for source, name in staged]
     folder = scratch / "publish"
     folder.mkdir()
     for source, name in names:
         source.rename(folder / name)
-    destination = output / f"run_{uuid4().hex[:16]}"
+    destination = output / f"批次_{uuid4().int % 10**16:016d}"
     if os.path.lexists(destination):
         raise AuditError("批次目录已存在，请重试。")
     # The scratch directory and destination are on the same filesystem.

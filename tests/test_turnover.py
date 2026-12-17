@@ -84,8 +84,8 @@ class TurnoverTest(unittest.TestCase):
         self.assertEqual(tuple(turnover_issues(ledger, ("4001",))), ())
         errors = tuple(turnover_issues(ledger, ("1122",)))
         self.assertTrue(errors)
-        self.assertTrue(all(position.startswith("Standard_GL / 1122") for position, _, _ in errors))
-        self.assertEqual(sum(position == "Standard_GL / 1122" for position, _, _ in errors), 2)
+        self.assertTrue(all(position.startswith("标准序时账 / 1122") for position, _, _ in errors))
+        self.assertEqual(sum(position == "标准序时账 / 1122" for position, _, _ in errors), 2)
 
     def test_receivables_detect_offsetting_debit_credit_on_both_paths(self):
         coverage = select_coverage(self.data, "1122")
@@ -120,7 +120,7 @@ class TurnoverTest(unittest.TestCase):
             with ExcelWriter("openpyxl", load_blueprints()["1122"], Path(folder), 10) as writer:
                 layout = make_filler(writer, ledger, ("1122",)).populate()
                 self.assertEqual([(pos, diff) for pos, _, diff in layout.issues],
-                                 [("Standard_GL / 1122", CENT)] * 2 + [("Standard_GL / 1122.01", CENT)] * 2)
+                                 [("标准序时账 / 1122", CENT)] * 2 + [("标准序时账 / 1122.01", CENT)] * 2)
         self.assertEqual(tuple(turnover_issues(ledger, ("1002", "6001"))), ())
 
     def test_gl_more_detailed_than_tb_compares_to_nearest_account(self):

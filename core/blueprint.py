@@ -11,7 +11,9 @@ from core.schema import AuditError, account_code
 
 BLUEPRINT_PATH = Path(__file__).resolve().parents[1] / "templates" / "blueprint.yaml"
 EXCEL_ROWS = 1_048_576
-ARCHETYPES = {"flat_tb", "counterparty_tb", "gl_monthly_pivot", "asset_rollforward", "tax_schedule"}
+XLS_ARCHETYPES = {"notes_receivable", "receivable_original", "prepayments"}
+ARCHETYPES = {"flat_tb", "counterparty_tb", "gl_monthly_pivot", "asset_rollforward", "tax_schedule", "cash_sections",
+              "securities_sections"} | XLS_ARCHETYPES
 
 
 @dataclass(frozen=True)
@@ -24,6 +26,7 @@ class SheetBlueprint:
     protected_formulas: tuple[CellRange, ...]
     detail_formulas: CellRange | None
     role: str = ""
+    inputs: tuple[CellRange, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -34,6 +37,17 @@ class Blueprint:
     account_codes: tuple[str, ...] = ()
     normal_balance: str = "debit"
     contra_account_codes: tuple[str, ...] = ()
+    workpaper_code: str = ""
+    report_item: str = ""
+    explicit_only: bool = False
+
+    @property
+    def output_stem(self):
+        return f"{self.workpaper_code}{self.report_item}"
+
+    @property
+    def output_name(self):
+        return self.output_stem + self.template.suffix
 
     def sheet(self, name):
         for spec in self.sheets:
@@ -107,7 +121,8 @@ def parse_sheet(config):
     if (not isinstance(name, str) or not name.strip() or len(name) > 31 or re.search(r"[\\/?*\[\]:]", name)
             or source not in ("template", "report")):
         raise ValueError
-    if set(config) - {"name", "source", "headers", "data", "anchors", "protected_formulas", "detail_formulas", "role"}:
+    if set(config) - {"name", "source", "headers", "data", "anchors", "protected_formulas", "detail_formulas", "role",
+                      "inputs"}:
         raise ValueError
     headers = []
     for address, labels in config["headers"].items():
@@ -123,6 +138,8 @@ def parse_sheet(config):
     protected = config.get("protected_formulas", [])
     dynamic = config.get("detail_formulas")
     role = config.get("role", "")
+    data = cell_range(config["data"])
+    inputs = tuple(cell_range(region) for region in config.get("inputs", ()))
     if not isinstance(role, str) or role and not re.fullmatch(r"[a-z][a-z_]*", role):
         raise ValueError
     if not isinstance(protected, list) or not isinstance(anchors, dict):
@@ -130,11 +147,12 @@ def parse_sheet(config):
     for key, address in anchors.items():
         if not isinstance(key, str) or not key or ":" in cell_range(address).coord:
             raise ValueError
-    if source == "report" and (anchors or protected or dynamic is not None or role):
+    if (source == "report" and (anchors or protected or dynamic is not None or role or inputs)
+            or any(not area.issubset(data) for area in inputs)):
         raise ValueError
-    return SheetBlueprint(name, source, tuple(headers), cell_range(config["data"]), anchors,
+    return SheetBlueprint(name, source, tuple(headers), data, anchors,
                           tuple(cell_range(region) for region in protected),
-                          cell_range(dynamic) if dynamic is not None else None, role)
+                          cell_range(dynamic) if dynamic is not None else None, role, inputs)
 
 
 def account_patterns(values):
@@ -159,9 +177,11 @@ def matches_code(code, patterns):
 def parse_workpaper(path, config, *, legacy=False):
     path_field = "template_path" if "template_path" in config else "template"
     filename = config[path_field]
-    options = {"archetype", "account_codes", "normal_balance", "contra_account_codes"}
+    options = {"archetype", "account_codes", "normal_balance", "contra_account_codes", "workpaper_code", "report_item",
+               "explicit_only"}
+    extension = "xls" if config.get("archetype") in XLS_ARCHETYPES else "xlsx"
     if (set(config) - {path_field, "sheets"} - options or not isinstance(filename, str)
-            or not re.fullmatch(r"[^\\/:]+\.xlsx", filename)):
+            or not re.fullmatch(rf"[^\\/:]+\.{extension}", filename)):
         raise ValueError
     template = path.parent / filename
     if template.resolve() != template or not template.is_file():
@@ -182,9 +202,18 @@ def parse_workpaper(path, config, *, legacy=False):
         raise ValueError
     if not legacy:
         required = {"summary", "gross", "contra", "net"} if contra else {"summary", "detail"}
+        if archetype == "securities_sections":
+            required.add("annex")
         if not required.issubset(roles):
             raise ValueError
-    return Blueprint(template, sheets, archetype, patterns, normal, contra)
+    workpaper_code, report_item = config.get("workpaper_code", ""), config.get("report_item", "")
+    if (not re.fullmatch(r"[0-9]{4}", workpaper_code)
+            or not re.fullmatch(r"[\u3400-\u9fff（）]{1,40}", report_item)):
+        raise ValueError
+    explicit_only = config.get("explicit_only", False)
+    if type(explicit_only) is not bool:
+        raise ValueError
+    return Blueprint(template, sheets, archetype, patterns, normal, contra, workpaper_code, report_item, explicit_only)
 
 
 def read_blueprint(path, *, legacy=False):
@@ -202,6 +231,10 @@ def read_blueprint(path, *, legacy=False):
         subjects = {code: parse_workpaper(path, entry) for code, entry in workpapers.items()
                     if code != "accounts_receivable" and account_code(code) == code}
         if not subjects or len(subjects) != len(workpapers) - ("accounts_receivable" in workpapers):
+            raise ValueError
+        defaults = [blueprint.workpaper_code for blueprint in subjects.values() if not blueprint.explicit_only]
+        if (len(set(defaults)) != len(defaults) or
+                any(key != blueprint.workpaper_code for key, blueprint in subjects.items() if blueprint.explicit_only)):
             raise ValueError
         return subjects
     except (OSError, YAMLError, AttributeError, KeyError, TypeError, ValueError, RecursionError):

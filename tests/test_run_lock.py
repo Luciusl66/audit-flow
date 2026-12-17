@@ -14,7 +14,7 @@ from core.run_lock import run_lock
 from core.schema import AuditError
 from run import ROOT, main
 
-CLAIMS = (".claim-workpaper", ".claim-00_master_tb")
+CLAIMS = (".claim-4220应收账款", ".claim-00_master_tb")
 MOCK = ROOT / "data" / "mock"
 ARGS = ["--adapter", "demo_kingdee", "--tb", str(MOCK / "mock_tb.xlsx"), "--gl", str(MOCK / "mock_gl.csv")]
 
@@ -125,7 +125,7 @@ class RunLockTest(unittest.TestCase):
 
     def test_both_cli_paths_reject_active_claims_before_starting_a_writer(self):
         for name, options, message in (
-            (CLAIMS[0], ["--out", "workpaper.xlsx"], "同名底稿正在生成"),
+            (CLAIMS[0], ["--out", "4220应收账款.xlsx"], "同名底稿正在生成"),
             (CLAIMS[1], ["--subjects", "1122"], "另一个批量底稿任务正在生成"),
         ):
             with self.subTest(name=name), run_lock(self.output / name, "busy"):

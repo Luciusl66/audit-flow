@@ -1,6 +1,8 @@
 schema_version: 2
 workpapers:
   accounts_receivable:
+    workpaper_code: "4220"
+    report_item: 应收账款
     template_path: ar_template.xlsx
     archetype: counterparty_tb
     account_codes: "1122"
@@ -9,8 +11,8 @@ workpapers:
         source: report
         headers:
           A6:E6: [门禁, 结果, 异常数, 告警数, 检查范围]
-          A12:E12: [TB 金额字段, 原始合计, 标准合计, 差额, 比较口径]
-          A20:E20: [审定表未审数, 明细表期末合计, Raw_TB 一级期末净额, 审定表－明细表, 明细表－Raw_TB]
+          A12:E12: [金额字段, 原始合计, 标准合计, 差额, 比较口径]
+          A20:E20: [审定表未审数, 明细表期末合计, 科目余额表一级期末净额, 审定表－明细表, 明细表－科目余额表]
           A23:E23: [位置或科目, 门禁, 类别, 差异, 问题说明]
         data: A2:E1048576
       - &cas_report
@@ -35,47 +37,273 @@ workpapers:
         anchors: {AR_DETAIL_FIRST: A6, AR_DETAIL_TOTAL: A7}
         # 明细和合计公式随扩展后的行号按固定列生成。
         detail_formulas: C6:F7
-      - name: AJE
+      - name: 审计调整
         source: template
         headers:
           A5:C5: [调整项目, 调整金额, 说明]
         # 人工填写区。生成程序只保留模板中的单元格。
         data: A6:C10
-      - name: Raw_TB
+      - name: 标准科目余额表
         source: template
         headers:
-          A1:L1: [account_code, account_name, level, direction, open_debit, open_credit, period_debit, period_credit, close_debit, close_credit, aux_name, account_key]
+          A1:L1: [科目编码, 科目名称, 科目级次, 余额方向, 期初借方, 期初贷方, 本期借方, 本期贷方, 期末借方, 期末贷方, 辅助核算, 科目匹配键]
         data: A2:L1048576
-      - name: Standard_GL
+      - name: 标准序时账
         source: template
         headers:
-          A1:G1: [date, voucher_no, summary, account_code, debit, credit, aux_name]
+          A1:G1: [记账日期, 凭证号, 摘要, 科目编码, 借方发生额, 贷方发生额, 辅助核算]
         data: A2:G1048576
       - &raw_prior
-        name: Raw_Prior_TB
+        name: 标准上年审定余额表
         source: template
         headers:
-          A1:G1: [account_code, account_name, prior_audited_debit, prior_audited_credit, aux_name, account_key, balance_key]
+          A1:G1: [科目编码, 科目名称, 上年审定借方, 上年审定贷方, 辅助核算, 科目匹配键, 余额匹配键]
         data: A2:G1048576
         anchors: {WP_PRIOR_FIRST: A2}
 
   "1002":
-    archetype: flat_tb
-    account_codes: "1002"
-    template_path: cash_template.xlsx
+    workpaper_code: "4100"
+    report_item: 货币资金
+    archetype: cash_sections
+    account_codes: ["1001", "1002", "1012"]
+    template_path: 4100货币资金基础表格.xlsx
     sheets:
       - &batch_report
         name: 00_自动勾稽与校验报告
         source: report
         headers:
           A6:E6: [门禁, 结果, 异常数, 告警数, 检查范围]
-          A12:E12: [TB 金额字段, 原始合计, 标准合计, 差额, 比较口径]
-          A20:E20: [审定表控制数, 明细表控制数, Raw_TB 控制数, 审定表－明细表, 明细表－Raw_TB]
+          A12:E12: [金额字段, 原始合计, 标准合计, 差额, 比较口径]
+          A20:E20: [审定表控制数, 明细表控制数, 科目余额表控制数, 审定表－明细表, 明细表－科目余额表]
           A23:E23: [位置或科目, 门禁, 类别, 差异, 问题说明]
         data: A2:E1048576
+      - name: 工作表目录
+        source: template
+        headers: {A2:D2: [编号, 科目名称, 工作底稿名称, 索引号]}
+        data: A1
+      - name: 导引表
+        source: template
+        role: summary
+        headers: {C7:E7: [调整前, 审计调整, 调整后]}
+        data: A1
+      - name: 程序表
+        source: template
+        headers: {A15:E15: [审计目标, 序号, 实质性程序, 是否执行, 索引号]}
+        data: A1
+      - name: 货币资金明细表
+        source: template
+        role: detail
+        headers: {I8: [本位币金额], J6:K6: [借方发生数, 贷方发生数]}
+        data: I9:K1048576
+      - name: 现金盘点表
+        source: template
+        headers: {A6: [库存现金盘点记录]}
+        data: A1
+      - name: 函证信息汇总表
+        source: template
+        headers: {A6: [序号]}
+        data: A1
+      - name: 货币资金刷数来源
+        source: report
+        headers:
+          A1:J1: [明细表行号, 总账科目, 明细科目编码, 明细科目名称, 辅助核算, 标准余额表行号, 期初本位币, 本期借方, 本期贷方, 期末本位币]
+        data: A1:J1048576
+
+  "1101":
+    workpaper_code: "4160"
+    report_item: 交易性金融资产
+    archetype: securities_sections
+    account_codes: "1101"
+    template_path: 4160交易性金融资产基础表格.xlsx
+    sheets:
+      - *batch_report
+      - name: 工作表目录
+        source: template
+        headers: {A2:D2: [编号, 科目名称, 工作底稿名称, 索引号]}
+        data: A1
+      - name: 导引表
+        source: template
+        role: summary
+        headers: {C7:E7: [调整前, 审计调整, 调整后]}
+        data: A8:D9
+        detail_formulas: A8:D9
+      - name: 程序表
+        source: template
+        headers: {A15:E15: [审计目标, 序号, 实质性程序, 是否执行, 索引号]}
+        data: A1
+      - name: 明细表
+        source: template
+        role: detail
+        headers: {A6: [项目（券种）], K8:M8: [成本, 公允价值变动, 小计]}
+        data: A9:L10
+        detail_formulas: B9:L10
+      - name: 明细表附表
+        source: template
+        role: annex
+        headers:
+          A7:C7: [序号, 债券名称, 期限]
+          K8:M8: [面值, 公允价值变动, 合计]
+          W8:AD8: [期初账面成本, 期初公允价值变动, 借方发生额－成本, 借方发生额－公允价值变动, 贷方发生额－成本, 贷方发生额－公允价值变动, 期末账面成本, 期末公允价值变动]
+        data: A9:AD1048576
+        detail_formulas: F9:AD24
+      - name: 证券刷数来源
+        source: report
+        headers: {A1:L1: [券种, 证券名称, 账面项目, 科目编码, 科目名称, 辅助核算, 标准余额表行号, 明细表附表行号, 期初净额, 本期借方, 本期贷方, 期末净额]}
+        data: A1:L1048576
+
+  "1121":
+    workpaper_code: "4200"
+    report_item: 应收票据
+    archetype: notes_receivable
+    account_codes: ["1121", "1121.*", "1121-*", "1121/*", "1121_*"]
+    template_path: 4200应收票据基础表格.xls
+    sheets:
+      - *batch_report
+      - name: 工作表目录
+        source: template
+        headers: {A2:D2: [编号, 科目名称, 工作底稿名称, 索引号]}
+        data: A1
+      - name: 导引表
+        source: template
+        role: summary
+        headers: {C7:E7: [调整前, 审计调整, 调整后]}
+        data: B9:C15
+        inputs: [B9:C10, B14:C15]
+      - name: 程序表
+        source: template
+        headers: {A3: ["项目：应收票据实质性程序"]}
+        data: A1
+      - name: 明细表
+        source: template
+        role: detail
+        headers: {A6:E6: [项目, 期初余额, 借方发生额, 贷方发生额, 期末余额]}
+        data: B10:D21
+        inputs: [B10:D11, B15:D16, B20:D21]
+      - name: 明细表(续)-期末明细情况表
+        source: template
+        headers: {A6:F6: [票据号码, 是否关联方, 前手背书单位, 承兑单位, 币种, 期末数]}
+        data: A1
+      - name: 应收票据刷数来源
+        source: report
+        headers:
+          A1:K1: [标准余额表行号, 科目编码, 科目名称, 辅助核算, 账面项目, 票据类别, 明细行号, 期初借方净额, 本期借方, 本期贷方, 期末借方净额]
+        data: A1:K1048576
+
+  "4220":
+    workpaper_code: "4220"
+    report_item: 应收账款
+    archetype: receivable_original
+    explicit_only: true
+    account_codes: ["1122", "1122.*", "1122-*", "1122/*", "1122_*"]
+    template_path: 4220应收账款基础表格.xls
+    sheets:
+      - *batch_report
+      - name: 工作表目录
+        source: template
+        headers: {A2:D2: [编号, 科目名称, 工作底稿名称, 索引号]}
+        data: A1
+      - name: 导引表
+        source: template
+        role: summary
+        headers: {C7:E7: [调整前, 审计调整, 调整后]}
+        data: B9:C23
+        inputs: [B9:C14, B18:C23]
+      - name: 程序表
+        source: template
+        headers: {A3: ["项目：应收账款实质性程序"]}
+        data: A1
+      - name: 明细表
+        source: template
+        role: detail
+        headers:
+          A6:I6: [序号, 单位编码, 单位名称, 关联方关系, 期末单项金额重大情况, 款项性质, 期初余额, 借方发生额, 贷方发生额]
+          N7:S7: [1年以内, 1-2年, 2-3年, 3-4年, 4-5年, 5年以上]
+        data: B10:S28
+        inputs: [B10:C28, G10:I28, N10:S28]
+      - name: 函证情况汇总表
+        source: template
+        headers: {A3: ["项目：应收账款函证情况汇总表"]}
+        data: A1
+      - name: 函证信息明细表
+        source: template
+        headers: {A3: ["项目：应收账款函证信息明细表"]}
+        data: A1
+      - name: 未回函替代测试表
+        source: template
+        headers: {A3: ["项目：应收账款未回函替代测试表"]}
+        data: A1
+      - name: 应收账款刷数来源
+        source: report
+        headers:
+          A1:W1: [标准余额表行号, 科目编码, 科目名称, 辅助核算, 单位编码, 账面项目, 明细表行号, 期初净额, 本期借方, 本期贷方, 期末净额, 期初1年以内, 期初1-2年, 期初2-3年, 期初3-4年, 期初4-5年, 期初5年以上, 期末1年以内, 期末1-2年, 期末2-3年, 期末3-4年, 期末4-5年, 期末5年以上]
+        data: A1:W1048576
+
+  "1123":
+    workpaper_code: "4250"
+    report_item: 预付款项
+    archetype: prepayments
+    account_codes: ["1123", "1123.*", "1123-*", "1123/*", "1123_*"]
+    template_path: 4250预付款项基础表格.xls
+    sheets:
+      - *batch_report
+      - name: 工作表目录
+        source: template
+        headers: {B3:C3: [预付款项, 导引表]}
+        data: A1
+      - name: 导引表
+        source: template
+        role: summary
+        headers:
+          A3: ["项目：预付款项导引表"]
+          C7:E7: [调整前, 审计调整, 调整后]
+          A13: [账面余额合计]
+          A20: [坏账准备合计]
+          A27: [账面价值合计]
+        data: B9:C19
+        inputs: [B9:C12, B16:C19]
+        protected_formulas: [A2, A4, E3:E4, H3:H4, E9:F12, G10:G12, B13:F13, E16:F19, B20:F20, B23:F27]
+      - name: 程序表
+        source: template
+        headers: {A3: ["项目：预付款项实质性程序"]}
+        data: A1
+      - name: 明细表
+        source: template
+        role: detail
+        headers:
+          A6:I6: [序号, 单位编码, 单位名称, 关联方关系, 款项性质, 期初余额, 借方发生额, 贷方发生额, 期末余额]
+          M7:Q7: [1年以下, 1-2年, 2-3年, 3年以上, 合计]
+        data: B9:P28
+        inputs: [B9:C28, E9:E28, F9:H28, M9:P28]
+        protected_formulas: [A2, A4:B4, R3:R4, T3:T4, I9:I28, L9:L28, Q9:Q28, S9:T28, F29:J29, L29:T29, F30:R31]
+      - name: 函证情况汇总表
+        source: template
+        headers: {A3: ["项目：预付账款函证情况汇总表"]}
+        data: A1
+      - name: "函证信息明细表 "
+        source: template
+        headers: {A3: ["项目：预付账款函证信息明细表"]}
+        data: A1
+      - name: 未回函替代测试表
+        source: template
+        headers: {A3: ["项目：预付账款未回函替代测试表"]}
+        data: A1
+      - name: 预付款项刷数来源
+        source: report
+        headers:
+          A1:T1: [标准余额表行号, 科目编码, 科目名称, 辅助核算, 单位编码, 账面项目, 明细表行号, 期初净额, 本期借方, 本期贷方, 期末净额, 期初1年以内, 期初1-2年, 期初2-3年, 期初3年以上, 期末1年以内, 期末1-2年, 期末2-3年, 期末3年以上, 款项性质]
+        data: A1:T1048576
+
+  "1122":
+    workpaper_code: "4220"
+    report_item: 应收账款
+    archetype: counterparty_tb
+    account_codes: "1122"
+    template_path: counterparty_template.xlsx
+    sheets:
+      - *batch_report
       - *cas_report
       - &summary
-        name: 货币资金审定表
+        name: 应收账款审定表
         source: template
         role: summary
         headers:
@@ -85,58 +313,40 @@ workpapers:
         protected_formulas: [B3]
         detail_formulas: C6:J7
       - &movement
-        name: 货币资金明细表
+        name: 往来客商明细表
         source: template
         role: detail
         headers:
-          A5:F5: [科目编码, 明细项目, 期初余额, 本期增加, 本期减少, 期末余额]
-        data: A6:F1048576
+          A5:G5: [科目编码, 客商 / 辅助核算, 期初余额, 本期增加, 本期减少, 期末余额, 前五大占比]
+        data: A6:G1048576
         anchors: {WP_DETAIL_FIRST: A6, WP_DETAIL_TOTAL: A7}
-        detail_formulas: C6:F7
+        detail_formulas: C6:G7
       - &aje
-        name: AJE
+        name: 审计调整
         source: template
         headers:
           A5:C5: [科目编码, 调整净额, 说明]
         data: A6:C205
         anchors: {WP_AJE_FIRST: A6}
       - &raw_tb
-        name: Raw_TB
+        name: 标准科目余额表
         source: template
         headers:
-          A1:N1: [account_code, account_name, level, direction, open_debit, open_credit, period_debit, period_credit, close_debit, close_credit, aux_name, account_key, balance_key, detail_key]
+          A1:N1: [科目编码, 科目名称, 科目级次, 余额方向, 期初借方, 期初贷方, 本期借方, 本期贷方, 期末借方, 期末贷方, 辅助核算, 科目匹配键, 余额匹配键, 明细匹配键]
         data: A2:N1048576
         anchors: {WP_TB_FIRST: A2}
       - *raw_prior
       - &standard_gl
-        name: Standard_GL
+        name: 标准序时账
         source: template
         headers:
-          A1:I1: [date, voucher_no, summary, account_code, debit, credit, aux_name, account_key, month]
+          A1:I1: [记账日期, 凭证号, 摘要, 科目编码, 借方发生额, 贷方发生额, 辅助核算, 科目匹配键, 月份]
         data: A2:I1048576
         anchors: {WP_GL_FIRST: A2}
 
-  "1122":
-    archetype: counterparty_tb
-    account_codes: "1122"
-    template_path: counterparty_template.xlsx
-    sheets:
-      - *batch_report
-      - *cas_report
-      - <<: *summary
-        name: 应收账款审定表
-      - <<: *movement
-        name: 往来客商明细表
-        headers:
-          A5:G5: [科目编码, 客商 / 辅助核算, 期初余额, 本期增加, 本期减少, 期末余额, 前五大占比]
-        data: A6:G1048576
-        detail_formulas: C6:G7
-      - *aje
-      - *raw_tb
-      - *raw_prior
-      - *standard_gl
-
   "6001":
+    workpaper_code: "6100"
+    report_item: 营业收入及成本
     archetype: gl_monthly_pivot
     account_codes: "6001"
     template_path: revenue_template.xlsx
@@ -160,10 +370,12 @@ workpapers:
       - *raw_prior
       - <<: *standard_gl
         headers:
-          A1:K1: [date, voucher_no, summary, account_code, debit, credit, aux_name, account_key, month, is_profit_close, owner_key]
+          A1:K1: [记账日期, 凭证号, 摘要, 科目编码, 借方发生额, 贷方发生额, 辅助核算, 科目匹配键, 月份, 损益结转标记, 总账归属键]
         data: A2:K1048576
 
   "1601":
+    workpaper_code: "4700"
+    report_item: 固定资产
     archetype: asset_rollforward
     account_codes: ["1601", "1602"]
     contra_account_codes: "1602"
@@ -175,10 +387,18 @@ workpapers:
         name: 固定资产审定表
       - <<: *movement
         name: 原值变动表
+        headers:
+          A5:F5: [科目编码, 明细项目, 期初余额, 本期增加, 本期减少, 期末余额]
+        data: A6:F1048576
+        detail_formulas: C6:F7
         role: gross
         anchors: {WP_GROSS_FIRST: A6, WP_GROSS_TOTAL: A7}
       - <<: *movement
         name: 累计折旧变动表
+        headers:
+          A5:F5: [科目编码, 明细项目, 期初余额, 本期增加, 本期减少, 期末余额]
+        data: A6:F1048576
+        detail_formulas: C6:F7
         role: contra
         anchors: {WP_CONTRA_FIRST: A6, WP_CONTRA_TOTAL: A7}
       - <<: *movement
@@ -195,6 +415,8 @@ workpapers:
       - *standard_gl
 
   "2221":
+    workpaper_code: "5300"
+    report_item: 应交税费
     archetype: tax_schedule
     account_codes: "2221"
     template_path: tax_template.xlsx
@@ -206,6 +428,8 @@ workpapers:
         name: 应交税费审定表
       - <<: *movement
         name: 应交税费分拆表
+        data: A6:F1048576
+        detail_formulas: C6:F7
         headers:
           A5:F5: [科目编码, 税种 / 薪酬项目, 期初未交, 本期计提, 本期已交, 期末未交]
       - *aje
