@@ -1,6 +1,6 @@
 """The ledger produces rows, never Excel coordinates. All balances are debit-positive."""
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 
 from core.accounts import Ledger, net_sides
@@ -33,7 +33,20 @@ def balance(rows, indices):
 def preflight(imported, complete):
     data, controls = imported.data, imported.controls
     ledger = Ledger(data)
-    conservation, _ = check_conservation(data, *controls["tb"])
+    base_count = len(imported.lines["tb"])
+    conservation, _ = check_conservation(replace(data, tb=data.tb[:base_count]), *controls["tb"])
+    start = base_count
+    parents = set(ledger.parents.values())
+    for key, lines in imported.lines.items():
+        if key.startswith("aux_tb"):
+            count, totals = controls[key]
+            rows = data.tb[start:start+len(lines)]
+            start += len(lines)
+            require(all(r.account_code not in parents for r in rows), "独立辅助余额仅允许挂接到末级科目。")
+            conservation.compare(key, "辅助余额行数不符", len(rows), count)
+            for field, value in totals.items():
+                conservation.compare(key, "辅助余额金额不守恒", sum(getattr(r, field) for r in rows), value)
+    conservation.compare("余额表", "合并后行数不符", len(data.tb), start)
     check_gl_conservation(conservation, data, controls["gl"])
     if data.prior_tb:
         count, totals = controls["prior"]
@@ -48,8 +61,8 @@ def preflight(imported, complete):
             coverage.add(f"GL {i}", "缺少对应余额表科目")
         vouchers[r.date, r.voucher_no] += r.debit - r.credit
     if complete:
-        for v in vouchers.values():
-            cross.compare("凭证", "凭证借贷不平", v, ZERO)
+        for (day, number), v in vouchers.items():
+            cross.compare(f"凭证 {day.isoformat()} / {number}", "凭证借贷不平", v, ZERO)
         opening, debit, credit, closing = balance(data.tb, [i for group in ledger.current.roots.values() for i in group])
         for key, n in (("期初", opening), ("发生额", debit-credit), ("期末", closing)):
             cross.compare(key, "全账借贷不平", n, ZERO)
@@ -57,7 +70,7 @@ def preflight(imported, complete):
         cross.add("范围", "未确认全账及完整凭证，未核对整套借贷平衡", warning=True)
     for issue in ledger.grain_issues():
         cross.add(*issue)
-    for issue in turnover_issues(ledger, ledger.current.roots):
+    for issue in turnover_issues(ledger, ledger.current.roots, aux_mapped=imported.aux_mapped):
         cross.add(*issue)
     for i, r in enumerate(data.tb, 2):
         cross.compare(f"TB {i}", "余额滚转差异", r.open_debit-r.open_credit+r.period_debit-r.period_credit,
@@ -79,6 +92,9 @@ def preflight(imported, complete):
 def paper(ledger, lines, kind, roots):
     require(kind in ("detail", "summary") and roots and set(roots) <= ledger.current.roots.keys(),
             "底稿科目范围未匹配。")
+    sources = [f"TB {n}" for n in lines["tb"]]
+    sources.extend(f"{source.upper()} {n}" for source, numbers in lines.items() if source.startswith("aux_tb")
+                   for n in numbers)
     for code in roots:
         groups = [(code, None, ledger.current.roots[code])] if kind == "summary" else [
             (r.account_code, r.aux_name, (i,)) for i, r in ledger.leaves[code]]
@@ -86,4 +102,4 @@ def paper(ledger, lines, kind, roots):
             prior = ledger.prior.controls.get(key) if aux is None else ledger.prior.exact.get((key, aux))
             previous = net_sides(ledger.data.prior_tb, prior, *PRIOR_AMOUNT_FIELDS) if prior else None
             yield Row(key, ledger.name(key), aux, *balance(ledger.data.tb, indices), previous,
-                      "TB " + ",".join(str(lines["tb"][i-2]) for i in indices))
+                      ", ".join(sources[i-2] for i in indices))

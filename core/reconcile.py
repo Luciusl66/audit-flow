@@ -31,8 +31,15 @@ class Gate:
             self.warnings += 1
         else:
             self.failed += 1
-        if warning or self.limit is None or len(self.findings) < self.limit:
+        if warning or self.limit is None or self.failed <= self.limit:
             self.findings.append((position, message, difference, warning))
+
+    @property
+    def truncation(self):
+        shown = len(self.findings) - self.warnings
+        if self.failed > shown:
+            return f"异常总数 {self.failed}，展示 {shown} 条，已截断 {self.failed-shown} 条。"
+        return ""
 
     def compare(self, position, message, actual, expected):
         difference = actual - expected
@@ -275,6 +282,7 @@ def money(value):
 def console_lines(gates, controls, balances, *, show_amounts):
     lines = [f"门禁 {index} {STATUS_TEXT[gate.status]}" + (f"（{gate.skipped}）" if gate.skipped else "")
              + f" | {gate.name[3:]} | 异常={gate.failed} 告警={gate.warnings}"
+             + (f" | {gate.truncation}" if gate.truncation else "")
              for index, gate in enumerate(gates, 1)]
     if show_amounts:
         totals = [f"  {FIELD_LABELS[name]} | 原始合计={money(raw)} 标准合计={money(standard)} 差额={money(diff)}"
@@ -339,9 +347,8 @@ def write_report(book, gates, controls, balances, calculation, *, comparison_hea
             literal(sheet.cell(sheet.max_row, 1), position_label(shown_position))
             if difference is not None:
                 sheet.cell(sheet.max_row, 4).number_format = DIFF_FORMAT
-        omitted = gate.failed - sum(not warning for *_, warning in gate.findings)
-        if omitted:
-            sheet.append([None, number, "异常", None, f"另有 {omitted} 项异常。"])
+        if gate.truncation:
+            sheet.append([None, number, "异常", None, gate.truncation])
     for index, width in enumerate((36, 29, 25, 24, 70), 1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     for row in sheet.iter_rows(min_row=3):

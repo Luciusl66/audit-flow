@@ -4,7 +4,8 @@ import sys
 from uuid import uuid4
 import warnings
 
-from adapters.declarative import NAMES, propose, check_profile
+from adapters.declarative import NAMES, adapt, propose, check_profile, table_specs
+from core.workbook_text import FIELD_LABELS
 from core.schema import AuditError
 from core.v2.boundary import ROOT, local, protected_root, read_json, require
 from core.v2.demo import demo
@@ -55,35 +56,73 @@ def confirm_plan(pos, name, plan):
     return binding(item, text.replace("，", ",").split(","))
 
 
+def propose_v2(root, path, kind, layout):
+    encoding = None
+    if path.suffix.lower() == ".csv":
+        encoding = choose("CSV 编码", {"UTF-8": "utf-8-sig", "GBK": "gb18030", "GB18030": "gb18030"})
+    rules = ask("该表清洗规则 JSON 的相对路径，无规则或尝试公开预设请留空")
+    clean = read_json(local(root, rules)) if rules else None
+    return propose(path, kind, layout, ask, clean=clean, encoding=encoding, presets=True)
+
+
+def preview(paths, cfg):
+    sample = adapt(paths, cfg)
+    for source, rows in sample.source_rows.items():
+        count, totals = sample.controls[source]
+        print(source, "有效行", count, "排除行", len(sample.excluded[source]))
+        for line, row in zip(sample.lines[source][:3], rows[:3], strict=True):
+            print("原行", line, "非空字段", "、".join(FIELD_LABELS.get(k, k) for k, v in vars(row).items()
+                                                   if v is not None and v != "" and k != "is_profit_close"))
+        print("独立控制数（元）", "，".join(f"{FIELD_LABELS[k]} {v:.2f}" for k, v in totals.items()))
+    return sample.digests
+
+
 def wizard(root):
     print("仅使用专用工作区内的相对路径。首次使用请先用合成账表验收模板。")
     paths = {"tb": local(root, ask("科目余额表")), "gl": local(root, ask("序时账"))}
     prior = ask("上年审定数文件，未取得请留空")
     if prior:
         paths["prior"] = local(root, prior)
-    saved = ask("已有输入配置路径，新建请留空")
+    saved = ask("已有输入配置路径，普通新建请留空，高级新建填 V2")
+    advanced = saved == "V2"
+    if advanced:
+        saved = ""
+    cfg = read_json(local(root, saved)) if saved else None
+    if advanced or (saved and cfg.get("version") == 2 and "aux_tb" in cfg.get("tables", {})):
+        aux = ask("独立辅助余额表，按配置顺序用 | 分隔，没有请留空")
+        if aux:
+            paths["aux_tb"] = [local(root, name) for name in aux.split("|")]
     if saved:
-        cfg = read_json(local(root, saved))
         check_profile(cfg, paths)
         cfg["year"] = int(ask("本期年度（复用时重新确认）"))
         cfg["complete"] = yes("本次已取得完整账套和完整凭证")
     else:
         layout = choose("余额格式", {"借贷分列": "split", "借正贷负": "signed", "方向加余额": "directed"})
-        cfg = dict(version=1, year=int(ask("本期年度")), currency="CNY", layout=layout,
+        cfg = dict(version=2 if advanced else 1, year=int(ask("本期年度")), currency="CNY", layout=layout,
                    unit=choose("金额单位", {k: k for k in ("元", "千元", "万元")}),
                    date=choose("日期格式", {k: k for k in ("YYYY-MM-DD", "YYYY/MM/DD", "YYYYMMDD")}),
                    blank_zero=yes("确认空白金额均代表零"),
                    subtotals="exclude" if yes("排除科目编码或名称为合计、总计、小计的汇总行") else "reject",
                    complete=yes("已取得完整账套和完整凭证"), confirmed=True,
-                   tables={k: propose(p, k, layout, ask) for k, p in paths.items()})
+                   tables={})
+        for k, p in paths.items():
+            if k == "aux_tb":
+                cfg["tables"][k] = [propose_v2(root, file, k, layout) for file in p]
+            elif advanced:
+                cfg["tables"][k] = propose_v2(root, p, k, layout)
+            else:
+                cfg["tables"][k] = propose(p, k, layout, ask)
     check_profile(cfg, paths)
     print("年度", cfg["year"], "币种 CNY，单位", cfg["unit"], "格式", cfg["layout"], cfg["date"],
           "空白视为零", cfg["blank_zero"], "汇总行", cfg["subtotals"], "全账", cfg["complete"])
-    for kind, spec in cfg["tables"].items():
+    for kind, _, spec in table_specs(cfg["tables"]):
         print(kind, "工作表序号", spec["sheet"]+1, "数据首行", spec["start"])
+        if "clean" in spec:
+            print("清洗规则（列从 0 起）", spec["clean"])
         for k, i in spec["columns"].items():
             print(f"  {NAMES.get(k, k)} ← 第 {i+1} 列  {safe_label(spec['headers'][i])}")
-    require(yes("已核对列号、期间、人民币单位、科目层级、借贷方向及辅助核算口径"), "未确认输入。")
+    digests = preview(paths, cfg)
+    require(yes("已对照原表合计核对控制数、排除行、映射、期间、单位、科目层级、方向及辅助口径"), "未确认输入。")
     pack_name = ask("已有模板包路径，新建请留空")
     if pack_name:
         path = local(root, pack_name)
@@ -98,7 +137,7 @@ def wizard(root):
     else:
         names = ask("空白模板、目录或 ZIP，可用 | 分隔").split("|")
         payload = import_pack(root, names, confirm_plan)
-    return run(root, paths, cfg, payload)
+    return run(root, paths, cfg, payload, confirmed_digests=digests)
 
 
 def main(argv):

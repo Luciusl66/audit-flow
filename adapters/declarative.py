@@ -2,14 +2,16 @@
 from dataclasses import dataclass
 from datetime import datetime
 import json
+from pathlib import Path
 import re
 
 from openpyxl import load_workbook
 
-from adapters.base_adapter import source_rows
+from adapters.base_adapter import SourceTable, source_rows
+from adapters.cleaning import ENCODINGS, clean_row, derived, normalized_code
 from core.masker import HEADER_HINTS
 from core.schema import (AuditError, StandardData, StandardTB, StandardGL, StandardPriorTB, TB_AMOUNT_FIELDS,
-                         PRIOR_AMOUNT_FIELDS, account_code, account_level, amount_value, direction_value,
+                         PRIOR_AMOUNT_FIELDS, account_level, amount_value, direction_value,
                          date_value, text_value, optional_text, validate, ZERO)
 from core.v2.boundary import digest, inspect_xlsx, require
 
@@ -46,8 +48,20 @@ def clean(value):
     return re.sub(r"\s+", "", str(value or ""))
 
 
-def headers(rows, end, depth):
-    grid = rows[end-depth:end]
+@dataclass(frozen=True)
+class SheetData:
+    rows: list
+    merges: tuple = ()
+
+
+def headers(rows, end, depth, merges=()):
+    require(1 <= depth <= end <= len(rows), "表头位置无效。")
+    grid = [list(row) for row in rows[end-depth:end]]
+    for left, first, right, last in merges:
+        if end-depth < first <= end:
+            require(first == last, "跨行合并须人工整理。")
+            row = grid[first - (end-depth) - 1]
+            row[left-1:right] = [row[left-1]] * (right-left+1)
     return tuple("".join(clean(row[i]) if i < len(row) else "" for row in grid)
                  for i in range(max(map(len, grid))))
 
@@ -63,16 +77,20 @@ def candidates(labels, kind):
     return result
 
 
-def tables(path):
+def tables(path, encoding="utf-8-sig"):
     require(path.stat().st_size <= 40_000_000, "文件过大，请拆分后复核。")
     if path.suffix.lower() == ".csv":
-        with source_rows(path) as rows:
+        require(encoding in ENCODINGS, "不支持该 CSV 编码。")
+        with source_rows(path, SourceTable(encoding=encoding)) as rows:
             data = []
             for row in rows:
                 require(len(row) <= 256 and len(data) < 200000, "超出表格规模限制。")
                 data.append(tuple(c.value for c in row))
-            return [data]
-    require(path.suffix.lower() == ".xlsx", "请使用纯值 XLSX 或 UTF-8 CSV。")
+            return [SheetData(data)]
+    if path.suffix.lower() == ".xls":
+        from adapters.passive_xls import read_values
+        return [SheetData(rows) for rows in read_values(path)]
+    require(path.suffix.lower() == ".xlsx", "请使用纯值 XLSX、受控 XLS 或 CSV。")
     inspect_xlsx(path)
     book = load_workbook(path, keep_links=False)
     try:
@@ -80,13 +98,10 @@ def tables(path):
         for sheet in book:
             require(sheet.max_column <= 256 and sheet.max_row * sheet.max_column <= 2_000_000, "超出表格规模限制。")
             require(all(c.data_type not in {"f", "e"} for row in sheet for c in row), "账表含公式或错误，请导出纯值。")
-            rows = [list(row) for row in sheet.values]
-            for area in sheet.merged_cells.ranges:
-                require(area.max_row <= 30 and area.max_row == area.min_row, "跨行合并须人工整理。")
-                row = rows[area.min_row - 1]
-                for i in range(area.min_col, area.max_col):
-                    row[i] = row[area.min_col - 1]
-            result.append(rows)
+            merges = tuple(area.bounds for area in sheet.merged_cells.ranges)
+            require(all(first == last <= 30 for _, first, _, last in merges),
+                    "数据区或跨行合并须人工整理。")
+            result.append(SheetData(list(sheet.values), merges))
         return result
     finally:
         book.close()
@@ -95,9 +110,9 @@ def tables(path):
 def detect(sheets, kind):
     options = []
     for index, data in enumerate(sheets):
-        for end in range(1, min(len(data), 30) + 1):
+        for end in range(1, min(len(data.rows), 30) + 1):
             for depth in range(1, min(2, end) + 1):
-                labels = headers(data, end, depth)
+                labels = headers(data.rows, end, depth, data.merges)
                 keys = set(candidates(labels, kind))
                 score = len(keys.intersection(REQUIRED[kind]))
                 if kind == "tb":
@@ -116,8 +131,10 @@ def fingerprint(labels, kind):
     return digest(json.dumps([kind, roles]).encode())
 
 
-def propose(path, kind, layout="split", ask=None):
-    sheets = tables(path)
+def propose(path, kind, layout="split", ask=None, *, clean=None, encoding=None, presets=False):
+    original = kind
+    kind = "tb" if kind == "aux_tb" else kind
+    sheets = tables(path, encoding or "utf-8-sig")
     try:
         sheet, end, depth, labels = detect(sheets, kind)
     except AuditError:
@@ -126,12 +143,22 @@ def propose(path, kind, layout="split", ask=None):
         sheet = int(ask("工作表序号（从 1 起）")) - 1
         end = int(ask("表头最后一行行号"))
         depth = int(ask("表头层数（1 或 2）"))
-        require(0 <= sheet < len(sheets) and 1 <= depth <= 2 and depth <= end <= len(sheets[sheet]))
-        labels = headers(sheets[sheet], end, depth)
+        require(0 <= sheet < len(sheets) and 1 <= depth <= 2 and depth <= end <= 30)
+        labels = headers(sheets[sheet].rows, end, depth, sheets[sheet].merges)
+    if presets and clean is None:
+        for file in sorted(Path(__file__).with_name("presets").glob("*.json")):
+            preset = json.loads(file.read_text(encoding="utf8"))
+            if preset["kind"] == original and preset["headers"] == list(labels):
+                if ask and ask(f"匹配公开预设 {file.stem}，采用候选清洗规则 {preset['clean']}（是/否）") == "是":
+                    clean = preset["clean"]
+                break
     possible = candidates(labels, kind)
+    generated = derived(kind, clean or {}, len(labels))
     needed = REQUIRED[kind] + (LAYOUTS[layout] if kind == "tb" else ())
     mapping = {}
     for field in (*needed, "aux_name", "currency", "unit", "period", *(("summary",) if kind == "gl" else ())):
+        if field in generated:
+            continue
         choices = possible.get(field, [])
         if len(choices) == 1:
             mapping[field] = choices[0]
@@ -141,55 +168,97 @@ def propose(path, kind, layout="split", ask=None):
                 mapping[field] = int(col) - 1
         else:
             require(not choices and field not in needed, f"{kind} 字段 {field} 缺失或有多个候选。")
-    return dict(format=path.suffix.lower(), sheet=sheet, header=end, depth=depth, start=end+1,
+    spec = dict(format=path.suffix.lower(), sheet=sheet, header=end, depth=depth, start=end+1,
                 columns=mapping, roles=fingerprint(labels, kind), headers=list(labels))
+    if clean is not None:
+        spec["clean"] = clean
+    if encoding is not None:
+        spec["encoding"] = encoding
+    return spec
+
+
+def table_specs(tables):
+    for key, value in tables.items():
+        if key == "aux_tb":
+            items = value if type(value) is list else [value]
+            require(1 <= len(items) <= 20, "请分批核对辅助余额表。")
+            for i, item in enumerate(items, 1):
+                yield ("aux_tb" if i == 1 else f"aux_tb_{i}"), "tb", item
+        else:
+            yield key, key, value
 
 
 def check_profile(config, kinds):
     require(type(config) is dict and set(config) == {"version", "year", "unit", "currency", "layout",
             "date", "blank_zero", "subtotals", "complete", "confirmed", "tables"}, "适配配置字段错误。")
-    require(type(config["version"]) is int and config["version"] == 1 and config["confirmed"] is True
+    v2 = config["version"] == 2
+    require(type(config["version"]) is int and config["version"] in (1, 2) and config["confirmed"] is True
             and type(config["year"]) is int and 1901 <= config["year"] <= 9999
             and config["unit"] in UNITS and config["currency"] == "CNY" and config["layout"] in LAYOUTS
             and config["date"] in DATES and config["subtotals"] in ("reject", "exclude")
             and all(type(config[k]) is bool for k in ("blank_zero", "complete"))
-            and set(kinds) in ({"gl", "tb"}, {"gl", "tb", "prior"})
+            and {"gl", "tb"} <= set(kinds) <= ({"gl", "tb", "prior", "aux_tb"} if v2 else {"gl", "tb", "prior"})
+            and type(config["tables"]) is dict
             and set(config["tables"]) == set(kinds), "期间、币种、口径或配置版本未确认。")
-    for kind, spec in config["tables"].items():
-        require(set(spec) == {"format", "sheet", "header", "depth", "start", "columns", "roles", "headers"})
+    for source, kind, spec in table_specs(config["tables"]):
+        required = {"format", "sheet", "header", "depth", "start", "columns", "roles", "headers"}
+        require(type(spec) is dict and required <= spec.keys() <= (required | {"clean", "encoding"} if v2 else required)
+                and type(spec["headers"]) is list and 0 < len(spec["headers"]) <= 256
+                and all(type(v) is str for v in spec["headers"]) and type(spec["columns"]) is dict)
+        if "encoding" in spec:
+            require(spec["format"] == ".csv" and spec["encoding"] in ENCODINGS)
         require(all(type(spec[k]) is int for k in ("sheet", "header", "depth", "start"))
                 and spec["sheet"] >= 0 and 1 <= spec["depth"] <= 2 and spec["depth"] <= spec["header"] <= 30
-                and spec["start"] == spec["header"] + 1 and spec["format"] in (".csv", ".xlsx"))
+                and spec["start"] == spec["header"] + 1
+                and (spec["format"] in (".csv", ".xlsx") or v2 and spec["format"] == ".xls"))
         fields = set(REQUIRED[kind])
         if kind == "tb":
             fields.update(LAYOUTS[config["layout"]])
+        if source != kind:
+            fields.add("aux_name")
         allowed = fields | COMMON | ({"summary"} if kind == "gl" else set())
         cols = spec["columns"]
-        require(fields <= cols.keys() <= allowed and all(type(i) is int and 0 <= i < len(spec["headers"])
-                for i in cols.values()) and len(set(cols.values())) == len(cols), "字段缺失、越界或重复映射。")
+        generated = derived(kind, spec.get("clean", {}), len(spec["headers"]))
+        consumed = {i for indices in generated.values() for i in indices}
+        require(all(type(i) is int and 0 <= i < len(spec["headers"]) for i in cols.values())
+                and cols.keys().isdisjoint(generated) and consumed.isdisjoint(cols.values())
+                and fields - generated.keys() <= cols.keys() <= allowed
+                and len(set(cols.values())) == len(cols), "字段缺失、越界或重复映射。")
         known = candidates(spec["headers"], kind)
         for key, indices in known.items():
-            if key in allowed:
+            if key in generated:
+                require(set(indices) <= set(generated[key]), "清洗与已有字段冲突。")
+            elif key in allowed:
                 require(cols.get(key) in indices, "字段与已知列冲突。")
             elif key in set().union(*LAYOUTS.values()) and kind == "tb":
                 raise AuditError("余额口径冲突，请保留一种余额结构。")
 
 
-def records(path, kind, cfg):
-    spec = cfg["tables"][kind]
+def records(path, kind, cfg, spec=None, excluded=None):
+    spec = spec or cfg["tables"][kind]
     require(path.suffix.lower() == spec["format"])
-    data = tables(path)[spec["sheet"]]
-    labels = headers(data, spec["header"], spec["depth"])
+    sheets = tables(path, spec.get("encoding", "utf-8-sig"))
+    require(spec["sheet"] < len(sheets), "工作表序号无效。")
+    data = sheets[spec["sheet"]]
+    require(all(last < spec["start"] for _, _, _, last in data.merges),
+            "数据区包含合并单元格，请取消合并后重新导出。")
+    labels = headers(data.rows, spec["header"], spec["depth"], data.merges)
     require(list(labels) == spec["headers"] and fingerprint(labels, kind) == spec["roles"],
             "表头或顺序发生变化，请重新确认映射。")
-    for line, row in enumerate(data[spec["start"]-1:], spec["start"]):
+    previous = {}
+    for line, row in enumerate(data.rows[spec["start"]-1:], spec["start"]):
         if not any(v is not None and str(v).strip() for v in row):
+            previous.clear()
             continue
         require(not any(v is not None and str(v).strip() for v in row[len(labels):]), "存在表头之外的记录。")
         item = {key: row[i] if i < len(row) else None for key, i in spec["columns"].items()}
-        if any(item.get(k) in ("合计", "总计", "小计") for k in ("account_code", "account_name")):
-            require(item.get("account_code") in (None, "", "合计", "总计", "小计"), "带科目编码的汇总行须人工核对。")
-            require(cfg["subtotals"] == "exclude", "发现汇总行，请确认汇总范围。")
+        try:
+            reason = clean_row(row, item, spec.get("clean", {}), previous, cfg["subtotals"])
+        except ValueError:
+            raise AuditError(f"{kind} 第 {line} 行清洗字段无效。") from None
+        if reason:
+            if excluded is not None:
+                excluded[line] = reason
             yield line, None
             continue
         year = cfg["year"] - (kind == "prior")
@@ -220,7 +289,7 @@ def amounts(item, kind, cfg):
 
 
 def convert(item, kind, cfg):
-    code = account_code(str(item["account_code"]) if type(item["account_code"]) is int else item["account_code"])
+    code = normalized_code(item["account_code"])
     aux = optional_text(item.get("aux_name"))
     values = amounts(item, kind, cfg)
     if kind == "gl":
@@ -245,44 +314,69 @@ class Import:
     controls: dict
     lines: dict
     excluded: dict
+    aux_mapped: bool
+    source_rows: dict
+    digests: dict
 
 
 def adapt(paths, config):
     check_profile(config, paths)
-    controls, lines, excluded, normalized = {}, {}, {}, {}
-    for kind, path in paths.items():
+    controls, lines, excluded, normalized, digests = {}, {}, {}, {}, {}
+    files = {k: p for k, _, p in table_specs(paths)}
+    specs = list(table_specs(config["tables"]))
+    require(set(files) == {k for k, _, _ in specs} and len(set(files.values())) == len(files),
+            "请核对独立账表文件数量及顺序。")
+    for source, kind, spec in specs:
+        path = files[source]
         require(path.stat().st_size <= 40_000_000)
-        initial = digest(path.read_bytes())
+        initial = digests[source] = digest(path.read_bytes())
         # Two independent reads. Never derive the source totals from StandardData.
         totals = dict.fromkeys(AMOUNTS[kind], ZERO)
-        source_lines, excluded[kind] = [], []
-        for line, item in records(path, kind, config):
+        source_lines, excluded[source] = [], {}
+        for line, item in records(path, kind, config, spec, excluded[source]):
             if item is None:
-                excluded[kind].append(line)
                 continue
             source_lines.append(line)
             try:
                 for field, value in amounts(item, kind, config).items():
                     totals[field] += value
             except ValueError:
-                raise AuditError(f"{kind} 第 {line} 行金额无效。") from None
-        controls[kind] = len(source_lines), totals
-        rows, lines[kind], seen = [], [], set()
-        for line, item in records(path, kind, config):
+                raise AuditError(f"{source} 第 {line} 行金额无效。") from None
+        controls[source] = len(source_lines), totals
+        rows, lines[source], seen, skipped = [], [], set(), {}
+        for line, item in records(path, kind, config, spec, skipped):
             if item is None:
                 continue
             try:
                 row = convert(item, kind, config)
             except ValueError:
-                raise AuditError(f"{kind} 第 {line} 行字段无效。") from None
+                raise AuditError(f"{source} 第 {line} 行字段无效。") from None
             key = row if kind == "gl" else (row.account_code, row.aux_name)
-            require(key not in seen, f"{kind} 第 {line} 行疑似重复，请复核。")
+            require(key not in seen, f"{source} 第 {line} 行疑似重复，请复核。")
             seen.add(key)
             rows.append(row)
-            lines[kind].append(line)
+            lines[source].append(line)
         require(digest(path.read_bytes()) == initial, "两次读取之间账表已更改。")
-        require(rows and lines[kind] == source_lines, "未找到数据或两次读取行号不一致。")
-        normalized[kind] = tuple(rows)
-    data = StandardData(normalized["tb"], normalized["gl"], normalized.get("prior"))
+        require(rows and lines[source] == source_lines and skipped == excluded[source],
+                "未找到数据或两次读取行号不一致。")
+        normalized[source] = tuple(rows)
+    tb = normalized["tb"]
+    direct = {r.account_code: r for r in tb if r.aux_name is None}
+    detailed = {r.account_code for r in tb if r.aux_name is not None}
+    extra, seen = [], set()
+    for source, rows in normalized.items():
+        if not source.startswith("aux_tb"):
+            continue
+        for row in rows:
+            code = row.account_code
+            require(code not in detailed and (code, row.aux_name) not in seen, "重复提供辅助明细粒度。")
+            require(row.aux_name and code in direct and row.level == direct[code].level
+                    and row.direction == direct[code].direction and row.account_name == direct[code].account_name,
+                    "辅助余额缺少项目或与总账科目、层级、方向不匹配。")
+            seen.add((code, row.aux_name))
+            extra.append(row)
+    data = StandardData(tb + tuple(extra), normalized["gl"], normalized.get("prior"))
     validate(data)
-    return Import(data, controls, lines, excluded)
+    gl = config["tables"]["gl"]
+    mapped = "aux_name" in gl["columns"] or "aux_columns" in gl.get("clean", {})
+    return Import(data, controls, lines, excluded, mapped, normalized, digests)
