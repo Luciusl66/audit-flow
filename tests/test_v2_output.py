@@ -1,4 +1,4 @@
-from contextlib import redirect_stdout, redirect_stderr
+from contextlib import closing, redirect_stdout, redirect_stderr
 from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -8,6 +8,7 @@ from zipfile import ZipFile
 
 from openpyxl import Workbook, load_workbook
 
+from core.excel_writer import finish_openpyxl
 from core.schema import AuditError
 from core.v2.cli import main, wizard
 from core.v2.demo import setup, template
@@ -107,6 +108,34 @@ class OutputTests(TestCase):
         dest, passed = run(self.root, self.paths, self.cfg, self.pack())
         self.assertFalse(passed)
         self.assertTrue(dest.name.startswith("待复核"))
+
+    def test_reopened_workbook_rejects_changed_formula_or_manual_cell(self):
+        pack = self.pack()
+        for sheet, address, value, reason in (("导引表", "G3", 150, "公式发生变化"),
+                                               ("合同检查表", "A1", "合成改写", "非目标单元格")):
+            def tamper(*args):
+                result = finish_openpyxl(*args)
+                with closing(load_workbook(result)) as saved:
+                    saved[sheet][address] = value
+                    saved.save(result)
+                return result
+
+            with (self.subTest(sheet=sheet), patch("core.v2.templates.finish_openpyxl", side_effect=tamper),
+                  self.assertRaisesRegex(AuditError, reason)):
+                run(self.root, self.paths, self.cfg, pack)
+            self.assertFalse(any(p.is_dir() for p in self.root.iterdir()))
+
+    def test_gl_account_missing_from_balance_sheet_is_located_and_marked_for_review(self):
+        gl = self.paths["gl"]
+        gl.write_text(gl.read_text(encoding="utf8") + "02,2025/03/01,9001,0.01,0\n"
+                      "02,2025/03/01,9002,0,0.01\n", encoding="utf8")
+        dest, passed = run(self.root, self.paths, self.cfg, self.pack())
+        self.assertFalse(passed)
+        self.assertTrue(dest.name.startswith("待复核_"))
+        with closing(load_workbook(dest / "勾稽与来源.xlsx")) as book:
+            self.assertEqual(book["勾稽结果"]["B3"].value, "未通过")
+            self.assertEqual([row[1] for row in book["待复核事项"].values if row[2] == "缺少对应余额表科目"],
+                             ["GL 4", "GL 5"])
 
     def test_operator_and_admission(self):
         answers = ["tb.csv", "gl.csv", "prior.csv", "", "借贷分列", "2025", "元", "YYYY/MM/DD",

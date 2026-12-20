@@ -13,6 +13,34 @@ TOTAL = re.compile(rf"SUM\(({ADDRESS}):({ADDRESS})\)", re.I)
 UNSUPPORTED = "仅支持直接数字引用和本表连续范围 SUM，请人工复核复杂公式。"
 
 
+def verify_total(cell, start, written_end, control, caches):
+    """An equal net is insufficient evidence that every movement was included."""
+    sheet = cell.parent
+    total = TOTAL.fullmatch(cell.value[1:])
+    if total:
+        left, first, right, last = range_boundaries(":".join(total.groups()))
+        require(left == right == cell.column and first == start and written_end <= last < cell.row,
+                "合计公式列或覆盖范围不符。")
+    else:
+        ref = REF.fullmatch(cell.value[1:])
+        require(ref, UNSUPPORTED)
+        if (ref[1] or ref[2] or sheet.title) == sheet.title:
+            require(start == written_end and range_boundaries(ref[3]) == (cell.column, start, cell.column, start),
+                    "同表直接引用的合计公式列或覆盖范围不符。")
+    visible = Decimal(0)
+    for i in range(start, cell.row):
+        item = sheet.cell(i, cell.column)
+        if i > written_end:
+            require(item.value is None, "合计区内存在闲置行残留。")
+        elif item.data_type == "f":
+            visible += caches[sheet.title, item.coordinate].number()
+        else:
+            require(type(item.value) in (int, float, Decimal), "合计区缺少数值。")
+            visible += Decimal(str(item.value))
+    require(visible == control == caches[sheet.title, cell.coordinate].number(),
+            "明细全区、合计公式与控制数不一致。")
+
+
 def evaluate(book):
     expressions = formulas(book)
     visiting, result = set(), {}
