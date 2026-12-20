@@ -8,6 +8,7 @@ from unittest.mock import patch
 from openpyxl import Workbook, load_workbook
 
 from adapters.demo_kingdee import Adapter
+from tests.blueprint_fixtures import SyntheticBlueprintCase
 from core.cas_checker import CAS_SHEET, scan_routed, scan_tb, write_cas_sheet
 from core.fill_workpaper import DETAIL, SUMMARY
 from core.recalc import Cache, Calculation
@@ -22,7 +23,7 @@ PNL_RULE = "CAS00_TB_POST_CLOSE_PNL"
 ALLOWANCE_RULE = "CAS22_TB_AR_ALLOWANCE_EXCEEDS_GROSS"
 
 
-class CasCliTest(unittest.TestCase):
+class CasCliTest(SyntheticBlueprintCase):
     def setUp(self):
         temporary = TemporaryDirectory(dir=ROOT / "data" / "output")
         self.addCleanup(temporary.cleanup)

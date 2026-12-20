@@ -11,6 +11,7 @@ from openpyxl import Workbook, load_workbook
 
 from adapters.base_adapter import SourceCell, mapped_rows, source_rows, source_totals
 from adapters.demo_kingdee import Adapter, GL_COLUMNS, TB_COLUMNS
+from tests.blueprint_fixtures import SyntheticBlueprintCase
 from core.fill_workpaper import DETAIL, DETAIL_TOTAL, SUMMARY, build, select_coverage
 from core.masker import profile
 from core.recalc import Cache, Calculation, formulas, scan, write_caches
@@ -21,10 +22,9 @@ from scripts.generate_demo import raw_sum
 
 ROOT = Path(__file__).resolve().parents[1]
 MOCK = ROOT / "data" / "mock"
-TEMPLATE = ROOT / "templates" / "ar_template.xlsx"
 
 
-class WorkpaperTest(unittest.TestCase):
+class WorkpaperTest(SyntheticBlueprintCase):
     def setUp(self):
         self.adapter = Adapter()
         self.tb_path = MOCK / "demo_tb.xlsx"
@@ -162,7 +162,7 @@ class WorkpaperTest(unittest.TestCase):
         gate = check_coverage(self.data, self.coverage)
         self.assertEqual(gate.status, "PASS")
         self.assertEqual({issue[0] for issue in gate.findings}, {"1002", "4001", "6001"})
-        book, _ = build(TEMPLATE, self.data, self.coverage, self.adapter.ar_account)
+        book, _ = build(self.ar_template, self.data, self.coverage, self.adapter.ar_account)
         try:
             self.assertEqual(book[TB_SHEET].max_row, len(self.data.tb) + 1)
             self.assertEqual(book[GL_SHEET].max_row, len(self.data.gl) + 1)
@@ -179,7 +179,7 @@ class WorkpaperTest(unittest.TestCase):
     def test_summary_criteria_and_text_key_share_the_account_code_contract(self):
         code = account_code("001.2/3-4")
         data = replace(self.data, tb=(replace(self.data.tb[0], account_code=code), *self.data.tb[1:]))
-        book, _ = build(TEMPLATE, data, select_coverage(data, code), code)
+        book, _ = build(self.ar_template, data, select_coverage(data, code), code)
         try:
             self.assertEqual(book[SUMMARY]["B3"].value, code)
             self.assertEqual(book[TB_SHEET]["L2"].value, f"科目：{code}")
@@ -193,8 +193,8 @@ class WorkpaperTest(unittest.TestCase):
 
     def test_template_formula_text_is_preserved_and_detail_expands(self):
         data = replace(self.data, gl=(replace(self.data.gl[0], summary="=1+1"), *self.data.gl[1:]))
-        book, layout = build(TEMPLATE, data, self.coverage, self.adapter.ar_account)
-        template = load_workbook(TEMPLATE)
+        book, layout = build(self.ar_template, data, self.coverage, self.adapter.ar_account)
+        template = load_workbook(self.ar_template)
         try:
             preset = {key: value for key, value in formulas(template).items() if key[0] == SUMMARY}
             actual = formulas(book)
@@ -223,7 +223,7 @@ class WorkpaperTest(unittest.TestCase):
             template.close()
 
     def test_formula_health_rejects_static_values_and_all_required_errors(self):
-        book, layout = build(TEMPLATE, self.data, self.coverage, self.adapter.ar_account)
+        book, layout = build(self.ar_template, self.data, self.coverage, self.adapter.ar_account)
         try:
             book[SUMMARY]["B9"] = 1950
             actual = formulas(book)
@@ -242,7 +242,7 @@ class WorkpaperTest(unittest.TestCase):
             book.close()
 
     def test_cross_table_difference_of_one_cent_fails(self):
-        book, layout = build(TEMPLATE, self.data, self.coverage, self.adapter.ar_account)
+        book, layout = build(self.ar_template, self.data, self.coverage, self.adapter.ar_account)
         try:
             caches = {(SUMMARY, "B9"): Cache("n", "1950.00"), (DETAIL, "F9"): Cache("n", "1949.99")}
             caches.update({(DETAIL, cell): Cache("n", value)

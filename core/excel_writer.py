@@ -31,6 +31,7 @@ from core.workbook_text import field_labels, translated_template_labels
 ROOT = Path(__file__).resolve().parents[1]
 EXCEL_UNAVAILABLE = 3
 BATCH_ROWS = 2_000
+WRITE_STAGES = {"populate": "填充模板", "apply_plan": "填充模板", "attach_reports": "插入报告"}
 
 
 def require_excel_writer():
@@ -38,9 +39,14 @@ def require_excel_writer():
         raise AuditError("xlwings 写入需要 Windows 本机 Microsoft Excel 和 xlwings。")
 
 
+def supported_write(operation, source, destination):
+    return operation in WRITE_STAGES and source.suffix.lower() == destination.suffix.lower() == ".xlsx"
+
+
 def run_excel_writer(operation, source, payload, destination, timeout, sheet_order=()):
-    stage = {"populate": "填充模板", "apply_plan": "填充模板", "attach_reports": "插入报告",
-             "apply_legacy_plan": "刷数、回读或完整性校验"}[operation]
+    if not supported_write(operation, source, destination):
+        raise AuditError("不支持的 Excel 写入操作或文件格式。")
+    stage = WRITE_STAGES[operation]
     command = [sys.executable, "-m", "core.excel_writer", operation,
                str(source), str(payload), str(destination), *sheet_order]
     scratch = str(destination.parent)
@@ -547,6 +553,8 @@ def attach_reports(app, book, payload, sheet_order):
 
 
 def worker(operation, source, payload, destination, sheet_order):
+    if not supported_write(operation, source, destination):
+        return 2
     try:
         import xlwings as xw
 
@@ -561,11 +569,6 @@ def worker(operation, source, payload, destination, sheet_order):
         book = open_book(app, source)
         try:
             app.calculation = "manual"
-            if operation == "apply_legacy_plan":
-                from core.legacy_xls import apply_legacy_plan
-
-                apply_legacy_plan(app, book, payload, destination)
-                return 0
             if operation == "populate":
                 populate(book, payload)
             elif operation == "apply_plan":

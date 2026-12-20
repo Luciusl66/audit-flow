@@ -7,6 +7,7 @@ from unittest.mock import patch
 from openpyxl import Workbook, load_workbook
 
 from adapters.demo_kingdee import Adapter
+from tests.blueprint_fixtures import SyntheticBlueprintCase
 from core.blueprint import load_blueprint, load_blueprints
 from core.cas_checker import write_cas_sheet
 from core.excel_writer import ExcelWriter, finish_openpyxl, verify_saved_workbook
@@ -19,7 +20,7 @@ TESTS = Path(__file__).resolve().parent
 MOCK = TESTS.parent / "data" / "mock"
 
 
-class PlannedFormulaTest(unittest.TestCase):
+class PlannedFormulaTest(SyntheticBlueprintCase):
     def native_apply(self, planned, saved):
         blueprint = load_blueprints()["1122"]
         summary = blueprint.role("summary")

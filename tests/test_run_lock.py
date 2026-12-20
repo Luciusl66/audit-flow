@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
+from tests.blueprint_fixtures import SyntheticBlueprintCase
 from core.run_lock import run_lock
 from core.schema import AuditError
 from run import ROOT, main
@@ -19,7 +20,7 @@ MOCK = ROOT / "data" / "mock"
 ARGS = ["--adapter", "demo_kingdee", "--tb", str(MOCK / "mock_tb.xlsx"), "--gl", str(MOCK / "mock_gl.csv")]
 
 
-class RunLockTest(unittest.TestCase):
+class RunLockTest(SyntheticBlueprintCase):
     def setUp(self):
         temporary = TemporaryDirectory(dir=ROOT / "data" / "output")
         self.addCleanup(temporary.cleanup)

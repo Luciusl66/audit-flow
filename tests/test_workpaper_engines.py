@@ -17,10 +17,11 @@ from openpyxl.styles import PatternFill
 from openpyxl.workbook.defined_name import DefinedName
 
 from adapters.demo_kingdee import Adapter
+from tests.blueprint_fixtures import SyntheticBlueprintCase
 from core.accounts import Ledger
 from core.blueprint import load_blueprint, load_blueprints
 from core.cas_checker import CAS_SHEET, write_cas_sheet
-from core.excel_writer import EXCEL_UNAVAILABLE, ExcelWriter, excel_literal, require_excel_writer, run_excel_writer
+from core.excel_writer import EXCEL_UNAVAILABLE, ExcelWriter, excel_literal, require_excel_writer, run_excel_writer, worker
 from core.fill_workpaper import DETAIL, DETAIL_TOTAL, SUMMARY, XlwingsWriter, build, prepare_layout, select_coverage
 from core.fillers import make_filler
 from core.recalc import Cache, Calculation, scan
@@ -34,7 +35,7 @@ TB, GL = MOCK / "demo_tb.xlsx", MOCK / "demo_gl.csv"
 ARGS = ("--adapter", "demo_kingdee", "--tb", str(TB), "--gl", str(GL), "--out", "4220应收账款.xlsx")
 
 
-class BlueprintTest(unittest.TestCase):
+class BlueprintTest(SyntheticBlueprintCase):
     def setUp(self):
         self.blueprint = load_blueprint()
         self.account = Adapter.ar_account
@@ -117,6 +118,17 @@ class BlueprintTest(unittest.TestCase):
 
 
 class NativeWorkerBoundaryTest(unittest.TestCase):
+    def test_unsupported_operations_and_xls_stop_before_launch(self):
+        workbook, legacy, payload = Path("synthetic.xlsx"), Path("synthetic.xls"), Path("payload")
+        for operation, source, target in (("unknown", workbook, workbook), ("apply_plan", legacy, workbook),
+                                          ("populate", workbook, legacy)):
+            with (self.subTest(operation=operation), patch("core.excel_writer.subprocess.run") as launch,
+                  patch.dict(sys.modules, {"xlwings": None})):
+                with self.assertRaisesRegex(AuditError, "不支持"):
+                    run_excel_writer(operation, source, payload, target, 1)
+                launch.assert_not_called()
+                self.assertEqual(worker(operation, source, payload, target, ()), 2)
+
     def test_non_windows_refuses_native_writer_before_dependency_discovery(self):
         with (patch("core.excel_writer.os", SimpleNamespace(name="posix")),
               patch("core.excel_writer.find_spec") as find_spec):
@@ -178,7 +190,7 @@ def attach_synthetic_reports(source, payload, target, sheet_order, edit=None):
         book.save(target)
 
 
-class NativeWriterCoordinatorTest(unittest.TestCase):
+class NativeWriterCoordinatorTest(SyntheticBlueprintCase):
     def setUp(self):
         self.blueprint = load_blueprint()
         self.adapter = Adapter()
@@ -292,7 +304,7 @@ class NativeWriterCoordinatorTest(unittest.TestCase):
 
 
 @unittest.skipUnless(os.environ.get("AUDIT_FLOW_TEST_NATIVE_EXCEL") == "1", "requires local Windows Excel")
-class NativeExcelTest(unittest.TestCase):
+class NativeExcelTest(SyntheticBlueprintCase):
     def test_native_writer_preserves_layout_and_literal_source_text(self):
         long_text = "=" + "x" * 32_765
 
@@ -330,7 +342,7 @@ class NativeExcelTest(unittest.TestCase):
                 status = main([*ARGS, "--engine", "xlwings", "--cas-routed"])
             self.assertEqual(status, 0, stderr.getvalue())
             for index in range(1, 5):
-                self.assertIn(f"GATE {index} PASS", stdout.getvalue())
+                self.assertIn(f"门禁 {index} 通过", stdout.getvalue())
             with closing(load_workbook(output / "4220应收账款.xlsx")) as book:
                 self.assertEqual(book.sheetnames, [spec.name for spec in blueprint.sheets])
                 self.assertIn("待核规则", [cell.value for cell in book[CAS_SHEET]["A"]])

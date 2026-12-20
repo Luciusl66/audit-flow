@@ -183,7 +183,7 @@ def detect_region(title, rows, formulas, merges=(), *, visible=True):
         for pos in range(len(slots)-length+1):
             section = slots[pos:pos+length]
             if all(i == section[0][0]+n and keys == section[0][1] for n, (i, keys) in enumerate(section)):
-                report.update(start=section[0][0], count=length, inputs=section[0][1], reason="拟试填")
+                report.update(start=section[0][0], count=length, inputs=section[0][1], reason="候选数据区")
                 break
         else:
             report["reason"] = "连续空白行不足或公式分布不一致"

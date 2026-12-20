@@ -15,7 +15,7 @@ from core.v2.local_links import rollforward, subtotal
 from core.v2.regions import detect_region, trace_components
 from core.v2.report_items import aggregate, binding, by_name, identity, ordered_rows
 from core.v2.trial_data import example
-from core.v2.trial_scan import files
+from core.v2.trial_scan import files, inventory, xml_scan
 from core.v2.templates import sources
 from core.v2.demo import setup
 from core.v2.workflow import import_pack, run
@@ -33,10 +33,10 @@ class ReportItemTest(TestCase):
                 row("1002.01", "活期存款", "110.00", 2, "合成甲"),
                 row("1002.01", "活期存款", "100.00", 2, "合成乙"),
                 row("1012", "其他货币资金", "7.66"),
-                row("4100", "合成无关项目", "50000"))
+                row("9088", "合成无关项目", "50000"))
         ledger = Ledger(StandardData(rows, ()))
-        idx, name = identity("4100 货币资金基础表格.xls")
-        self.assertEqual((idx, name), ("4100", "货币资金"))
+        idx, name = identity("9088 货币资金导引表.xls")
+        self.assertEqual((idx, name), ("9088", "货币资金"))
         roots = by_name(ledger, binding(name, ["库存现金", "银行存款", "其他货币资金"]))
         self.assertEqual(roots, ["1001", "1002", "1012"])
         for kind in ("summary", "detail"):
@@ -59,7 +59,7 @@ class ReportItemTest(TestCase):
         with TemporaryDirectory() as td:
             root = Path(td).resolve()
             paths, cfg = setup(root)
-            source = root / "4100货币资金基础表格.xlsx"
+            source = root / "合成导引表.xlsx"
             book = Workbook()
             book.active.title = "导引表"
             book.active.append(["项目名称", "期初余额", "期末未审数"])
@@ -80,7 +80,7 @@ class ReportItemTest(TestCase):
             book = Workbook()
             book.active.title = "审定表"
             book.active.append(["科目编码", "项目", "期初余额", "期末余额"])
-            book.active.append(["4100", "货币资金"])
+            book.active.append(["9088", "货币资金"])
             book.active.append(["合计", None, "=SUM(C2:C2)", "=SUM(D2:D2)"])
             book.save(source)
             book.close()
@@ -88,7 +88,7 @@ class ReportItemTest(TestCase):
             dest, passed = run(root, paths, cfg, pack)
             self.assertTrue(passed)
             result = load_workbook(dest / "001_底稿.xlsx", data_only=True)
-            self.assertEqual(list(result.active.values)[1], ("4100", "货币资金", 100, 150))
+            self.assertEqual(list(result.active.values)[1], ("9088", "货币资金", 100, 150))
             result.close()
 
     def test_named_rows_reordered_extra_duplicate_or_incomplete(self):
@@ -124,6 +124,25 @@ class RegionTests(TestCase):
                 z.writestr("合成参考表.xlsx", b"skip")
                 z.writestr("合同履约成本基础表格.xlsx", b"keep")
             self.assertEqual(list(sources(root, ["test.zip"])), [("合同履约成本基础表格.xlsx", b"keep")])
+
+    def test_ooxml_inventory_only_reads_formula_coordinates(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            folder = root / "1 合成"
+            folder.mkdir()
+            path = folder / "合成余额明细表.xlsx"
+            book = Workbook()
+            book.active.title = "余额明细表"
+            book.active.append(["科目编码", "期末余额"])
+            book.active["A4"], book.active["B4"] = "合计", "=SUM(B2:B3)"
+            book.save(path)
+            book.close()
+            before = path.read_bytes()
+            self.assertEqual(xml_scan(before), (set(), {(0, 4, 2)}))
+            item, = inventory(root, [1])
+            self.assertEqual((item["risks"], item["formulas"]), ([], 1))
+            self.assertEqual(list(folder.iterdir()), [path])
+            self.assertEqual(path.read_bytes(), before)
 
     def test_shared_subtotal_requires_full_correct_column(self):
         shared = struct.pack("<BHH", 1, 6, 1)

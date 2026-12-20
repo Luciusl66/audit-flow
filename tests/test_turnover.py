@@ -9,6 +9,7 @@ import unittest
 
 from adapters.base_adapter import BaseAdapter, gl_source_totals
 from adapters.demo_kingdee import Adapter
+from tests.blueprint_fixtures import SyntheticBlueprintCase
 from core.accounts import Ledger, amount_sides
 from core.blueprint import load_blueprints
 from core.excel_writer import ExcelWriter
@@ -25,9 +26,10 @@ OUTPUT = MOCK.parent / "output"
 CENT = Decimal("0.01")
 
 
-class TurnoverTest(unittest.TestCase):
+class TurnoverTest(SyntheticBlueprintCase):
     @classmethod
     def setUpClass(cls):
+        super().setUpClass()
         cls.gl = MOCK / "demo_gl.csv"
         cls.data = Adapter().transform(MOCK / "demo_tb.xlsx", cls.gl)
 
@@ -96,7 +98,7 @@ class TurnoverTest(unittest.TestCase):
         rows[target] = altered
         changed = replace(self.data, tb=tuple(rows))
         planned, _, _, _ = plan_subjects(SimpleNamespace(subjects=None), Ledger(changed), "1122")
-        self.assertEqual([d for _, _, d in planned[0].legacy.grain_issues], [CENT, CENT])
+        self.assertEqual([d for _, _, d in planned[0].legacy.grain_issues], [-CENT, -CENT, CENT, CENT])
         rows[target] = replace(detail, open_credit=detail.open_credit + CENT)
         self.assertEqual([d for _, _, d in receivable_issues(replace(self.data, tb=tuple(rows)), coverage)], [-CENT])
         with TemporaryDirectory(dir=OUTPUT) as folder:
@@ -110,7 +112,7 @@ class TurnoverTest(unittest.TestCase):
         for column, side in zip("DE", sides, strict=True):
             caches[sheet, column + total[1:]] = Cache("n", str(side))
         cross, _ = check_subject(layout, Calculation("mock", caches, ()))
-        self.assertEqual([d for _, _, d, _ in cross.findings], [CENT, CENT])
+        self.assertEqual([d for _, _, d, _ in cross.findings], [-CENT, -CENT, CENT, CENT])
 
     def test_batch_receivables_compare_gl_sides_even_if_net_is_unchanged(self):
         first, *rest = self.data.gl
@@ -120,8 +122,23 @@ class TurnoverTest(unittest.TestCase):
             with ExcelWriter("openpyxl", load_blueprints()["1122"], Path(folder), 10) as writer:
                 layout = make_filler(writer, ledger, ("1122",)).populate()
                 self.assertEqual([(pos, diff) for pos, _, diff in layout.issues],
-                                 [("标准序时账 / 1122", CENT)] * 2 + [("标准序时账 / 1122.01", CENT)] * 2)
+                                 [("标准序时账 / 1122", CENT)] * 2 + [("标准序时账 / 1122.01", CENT)] * 2
+                                 + [("标准序时账 / 1122.01 / 辅助明细 TB 5", CENT)] * 2)
         self.assertEqual(tuple(turnover_issues(ledger, ("1002", "6001"))), ())
+
+    def test_offsetting_auxiliary_movements_cannot_cancel_across_parties_or_sides(self):
+        # Shift one cent on both sides. Both the parent totals and each party's net still agree.
+        shifts = {"模拟甲公司": CENT, "模拟乙公司": -CENT}
+        rows = tuple(replace(row, period_debit=row.period_debit + shifts[row.aux_name],
+                             period_credit=row.period_credit + shifts[row.aux_name])
+                     if row.account_code == "1122.01" and row.aux_name in shifts else row for row in self.data.tb)
+        changed = replace(self.data, tb=rows)
+        issues = list(turnover_issues(Ledger(changed), ("1122",)))
+        self.assertEqual(len(issues), 4)
+        self.assertEqual(sorted(diff for _, _, diff in issues), [-CENT, -CENT, CENT, CENT])
+        self.assertTrue(all("辅助明细 TB" in pos for pos, _, _ in issues))
+        self.assertEqual(sum("借方" in msg for _, msg, _ in issues), 2)
+        self.assertEqual(sum("贷方" in msg for _, msg, _ in issues), 2)
 
     def test_gl_more_detailed_than_tb_compares_to_nearest_account(self):
         rows = tuple(replace(row, account_code=row.account_code + ".X") if row.account_code.startswith("1122.")
@@ -134,5 +151,6 @@ class TurnoverTest(unittest.TestCase):
         no_activity = replace(self.data, gl=(*self.data.gl, zero))
         self.assertEqual(tuple(turnover_issues(Ledger(no_activity), ("1122",))), ())
         mixed = replace(self.data, gl=(*self.data.gl, replace(zero, debit=CENT), replace(zero, debit=-CENT)))
-        issue, = turnover_issues(Ledger(mixed), ("1122",))
+        issue, auxiliary = turnover_issues(Ledger(mixed), ("1122",))
         self.assertIn("GL 同时存在本科目及下级发生额", issue[1])
+        self.assertIn("缺少对应辅助明细", auxiliary[1])

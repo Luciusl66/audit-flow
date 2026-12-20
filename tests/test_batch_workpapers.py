@@ -11,6 +11,7 @@ from unittest.mock import patch
 from openpyxl import Workbook, load_workbook
 
 from adapters.demo_kingdee import Adapter
+from tests.blueprint_fixtures import SyntheticBlueprintCase
 from core.accounts import Ledger
 from core.blueprint import load_blueprints
 from core.cas_checker import CAS_SHEET, opening_suggestions
@@ -47,7 +48,7 @@ def master_gate(ledger, owners):
     return check_master(layout, Calculation("mock", caches, ()))
 
 
-class BatchWorkpaperTest(unittest.TestCase):
+class BatchWorkpaperTest(SyntheticBlueprintCase):
     def test_prior_rolls_up_missing_subtotal_and_fails_for_one_cent_at_auxiliary_grain(self):
         data = demo_data()
         prior = tuple(row for row in data.prior_tb if row.account_code != "1122" or row.aux_name)
@@ -132,8 +133,8 @@ class BatchWorkpaperTest(unittest.TestCase):
     def test_dispatch_supports_prefix_lists_and_does_not_assign_a_root_twice(self):
         ledger = Ledger(demo_data())
         blueprints = load_blueprints()
-        selected, owners, skipped = select_subjects("1002,1122,6001", blueprints, ledger)
-        self.assertEqual(tuple(selected), ("1002", "1122", "6001"))
+        selected, owners, skipped = select_subjects("2221,1122,6001", blueprints, ledger)
+        self.assertEqual(tuple(selected), ("2221", "1122", "6001"))
         self.assertNotIn("4001", owners)
         self.assertEqual(skipped, [])
         asset = replace(blueprints["1601"], account_codes=("160*",))
@@ -244,7 +245,7 @@ class BatchWorkpaperTest(unittest.TestCase):
 
 
 @unittest.skipUnless(os.environ.get("AUDIT_FLOW_TEST_NATIVE_EXCEL") == "1", "requires local Windows Excel")
-class NativeBatchWorkpaperTest(unittest.TestCase):
+class NativeBatchWorkpaperTest(SyntheticBlueprintCase):
     def test_all_archetypes_with_native_writer_and_master_adjustment(self):
         self.run_batch(("ALL", "--engine", "xlwings", "--prior-tb", str(PRIOR)), expected_prior=True)
 
@@ -269,13 +270,6 @@ class NativeBatchWorkpaperTest(unittest.TestCase):
                     actual = formulas(book)
                     errors = scan(actual, read_caches(path, actual))
                     summary = book[blueprints[code].role("summary").name]
-                    if blueprints[code].archetype == "cash_sections":
-                        self.assertTrue(all(position.startswith("货币资金明细表!") and error == "#DIV/0!"
-                                            for position, error in errors))
-                        self.assertEqual(summary["C9"].value, "=货币资金明细表!N31")
-                        self.assertNotIn(CAS_SHEET, book.sheetnames)
-                        self.assertEqual(book[REPORT]["B11"].value, "通过")
-                        continue
                     self.assertFalse(errors)
                     if blueprints[code].archetype == "gl_monthly_pivot":
                         # Prior closing balances cannot supply a comparable prior turnover.
@@ -298,7 +292,7 @@ class NativeBatchWorkpaperTest(unittest.TestCase):
                 self.assertIn("本次底稿", [cell.value for cell in book[MASTER_SHEET]["C"]])
             with closing(load_workbook(batch / "4220应收账款.xlsx", data_only=True)) as book:
                 self.assertIn("重分类调整 待确认", [cell.value for cell in book[CAS_SHEET]["H"]])
-                self.assertIsNone(book["AJE"]["B6"].value)
+                self.assertIsNone(book["审计调整"]["B6"].value)
 
 
 if __name__ == "__main__":

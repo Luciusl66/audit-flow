@@ -3,33 +3,23 @@
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
-from core.blueprint import XLS_ARCHETYPES, Blueprint, load_blueprint, load_blueprints, matches_code
-from core.cash_workpaper import CashWorkbookWriter, cash_category
+from core.blueprint import Blueprint, load_blueprint, load_catalog, matches_code
 from core.excel_writer import ExcelWriter
 from core.fill_workpaper import DETAIL, SUMMARY, Coverage, select_coverage, workpaper_writer
 from core.fillers import make_filler
 from core.fillers.base_filler import BalanceCheck
-from core.legacy_xls import LegacyXlsWriter
 from core.reconcile import check_batch_coverage, check_calculated, check_coverage, check_cross, check_excel, check_subject
 from core.schema import AuditError, account_code
-from core.section_writer import NativeSectionWriter
 from core.validation import receivable_issues, turnover_issues
 
 
-DATA_ONLY_WRITERS = {"cash_sections": CashWorkbookWriter, "securities_sections": NativeSectionWriter,
-                     **dict.fromkeys(XLS_ARCHETYPES, LegacyXlsWriter)}
-
-
-def select_subjects(value, blueprints, ledger, allowance_pairs=None):
+def select_subjects(value, blueprints, ledger):
     value = value.strip().upper()
     if value == "ALL":
-        requested = tuple(key for key, blueprint in blueprints.items() if not blueprint.explicit_only)
+        requested = tuple(blueprints)
     else:
-        by_index = {blueprint.workpaper_code: key for key, blueprint in blueprints.items() if blueprint.workpaper_code}
-        by_index.update({key: key for key, blueprint in blueprints.items() if blueprint.explicit_only})
         try:
-            codes = (account_code(entry) for entry in value.split(","))
-            requested = tuple(dict.fromkeys(by_index.get(code, code) for code in codes))
+            requested = tuple(dict.fromkeys(account_code(entry) for entry in value.split(",")))
         except ValueError:
             raise AuditError("--subjects 须为科目编码、逗号分隔编码或 ALL。") from None
         if any(code not in blueprints for code in requested):
@@ -37,19 +27,12 @@ def select_subjects(value, blueprints, ledger, allowance_pairs=None):
     selected, owners, skipped = {}, {}, []
     for code in requested:
         blueprint = blueprints[code]
-        comparable = cash_category if blueprint.archetype == "cash_sections" else None
-        accounts = tuple(root for root in ledger.current.roots
-                         if matches_code((comparable(root) or root) if comparable else root, blueprint.account_codes))
+        accounts = tuple(root for root in ledger.current.roots if matches_code(root, blueprint.account_codes))
         if not accounts:
             if value != "ALL":
                 raise AuditError("指定科目在本期 TB 中没有匹配科目。")
             skipped.append(code)
             continue
-        if blueprint.archetype in XLS_ARCHETYPES:
-            paired = tuple(root for root in ledger.current.roots if root not in accounts and
-                           (targets := (allowance_pairs or {}).get(root)) and
-                           all(matches_code(target, blueprint.account_codes) for target in targets))
-            accounts += paired
         if owners.keys() & set(accounts):
             raise AuditError("本次科目蓝图范围重叠。请检查 account_codes。")
         selected[code] = blueprint, accounts
@@ -77,10 +60,6 @@ class Subject:
     accounts: tuple[str, ...]
     legacy: Coverage | None = None
 
-    @property
-    def data_only(self):
-        return self.blueprint.archetype in DATA_ONLY_WRITERS
-
     @contextmanager
     def prepare(self, args, scratch, ledger):
         if self.legacy is not None:
@@ -88,10 +67,7 @@ class Subject:
                 layout, actual = writer.populate(ledger.data, self.legacy, self.code)
                 yield writer, layout, actual
         else:
-            writer_type = DATA_ONLY_WRITERS.get(self.blueprint.archetype)
-            workbook = (writer_type(self.blueprint, scratch, args.timeout) if writer_type else
-                        ExcelWriter(args.engine, self.blueprint, scratch, args.timeout))
-            with workbook as writer:
+            with ExcelWriter(args.engine, self.blueprint, scratch, args.timeout) as writer:
                 layout = make_filler(writer, ledger, self.accounts).populate()
                 yield writer, layout, writer.apply()
 
@@ -102,18 +78,8 @@ class Subject:
             cross.scope += " 核对应收明细期初及本期借贷发生额。"
         else:
             cross, balances = check_subject(layout, calculation)
-            if self.blueprint.archetype == "cash_sections":
-                cross.scope = "逐行及逐类核对货币资金明细表、导引表与科目余额表，差额须为 0.00。"
-            if self.blueprint.archetype == "notes_receivable":
-                cross.scope = "按银行及商业承兑汇票核对明细、导引和余额表。明细准备为借方净额，导引准备为贷方净额。"
-            if self.blueprint.archetype in {"receivable_original", "prepayments"}:
-                cross.scope = "逐客商核对明细与余额表。导引表仅在取得完整账龄来源的期间执行分档勾稽。"
-            if self.blueprint.template.suffix == ".xls":
-                for position, message in layout.warnings:
-                    cross.add(position, message, warning=True)
         cross.scope += " 核对所选科目 GL 与 TB 的可比借贷发生额。"
-        health = (layout.check_health(actual, calculation) if self.blueprint.archetype == "cash_sections"
-                  else check_excel(layout, actual, calculation))
+        health = check_excel(layout, actual, calculation)
         return cross, health, balances
 
 
@@ -124,7 +90,7 @@ def verify_output_name(value, subjects):
         raise AuditError("--out 只可用于单份底稿。")
 
 
-def plan_subjects(args, ledger, ar_account, allowance_pairs=None):
+def plan_subjects(args, ledger, ar_account):
     data = ledger.data
     if args.subjects is None:
         coverage = select_coverage(data, ar_account, ledger=ledger)
@@ -134,8 +100,10 @@ def plan_subjects(args, ledger, ar_account, allowance_pairs=None):
         verify_output_name(getattr(args, "out", None), (subject,))
         return (subject,), {ar_account: ar_account}, (), check_coverage(data, coverage)
 
-    blueprints = load_blueprints()
-    selected, owners, skipped = select_subjects(args.subjects, blueprints, ledger, allowance_pairs)
+    blueprints = load_catalog()
+    selected, owners, skipped = select_subjects(args.subjects, blueprints, ledger)
+    for blueprint, _ in selected.values():
+        blueprint.require_template()
     subjects = tuple(Subject(code, blueprint, accounts) for code, (blueprint, accounts) in selected.items())
     verify_output_name(getattr(args, "out", None), subjects)
     return subjects, owners, tuple(blueprints[code].output_stem for code in skipped), check_batch_coverage(data, ledger, owners)

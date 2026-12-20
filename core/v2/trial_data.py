@@ -66,27 +66,3 @@ def example(item, scenario, *, components=None, credit_normal=False, children=2,
         records = [r for r in ledger.gl_rows(roots) if r.date.month == month]
         monthly.append({k: sum((getattr(r, k) for r in records), ZERO) for k in ("debit", "credit")})
     return dict(roots=roots, mapping=mapping, summary=summary, detail=detail, monthly=monthly)
-
-
-def proposals(entry, data):
-    """Do not independently fill a guide when it already has a source schedule."""
-    candidates = [s for s in entry["sheets"] if "inputs" in s]
-    primary = [s for s in candidates if s["role"] in ("detail", "monthly")]
-    require(len(primary or candidates) == 1, "多个同类数据区，须确认口径")
-    page, = primary or candidates
-    role = page["role"]
-    records = data["monthly"] if role == "monthly" else data["detail"]
-    require(len(records) == page["count"], "明细行数与已识别空白区域不匹配")
-    planned = {}
-    for n, record in enumerate(records):
-        row = page["start"] + n
-        values = record if role == "monthly" else vars(record) | {"current": record.debit-record.credit}
-        keys = list(page["inputs"])
-        if role != "monthly":
-            keys += [key for key in ("name", "code") if key in page["columns"]]
-        for key in keys:
-            value = values[key]
-            if key == "name":
-                value = f"合成明细{n+1}"
-            planned[page["index"], row, page["columns"][key]] = value
-    return page, planned

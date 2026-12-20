@@ -42,13 +42,51 @@ def receivable_issues(data, coverage):
             yield f"{TB_SHEET} / {root.account_code}", f"应收明细{label}与一级科目不一致", actual - expected
 
 
-def turnover_issues(ledger, roots):
+def auxiliary_issues(ledger, roots, observed, aux_mapped):
+    """Use leaf detail even when the same account has an authoritative subtotal."""
+    expected = defaultdict(lambda: defaultdict(list))
+    for root in roots:
+        for line, row in ledger.leaves[root]:
+            if row.aux_name is not None:
+                expected[row.account_code][row.aux_name].append(line)
+    for code in sorted(expected.keys() | observed.keys()):
+        position = f"{GL_SHEET} / {code}"
+        amounts = observed[code]
+        named = amounts.keys() - {""}
+        if not expected[code]:
+            if named:
+                yield position, "序时账有辅助发生额，余额表缺少对应辅助明细。", None
+            continue
+        if "" in amounts or not aux_mapped and any(
+                ledger.data.tb[i-2].period_debit or ledger.data.tb[i-2].period_credit
+                for lines in expected[code].values() for i in lines):
+            if named:
+                reason = "部分序时账发生额缺少辅助核算。"
+            elif aux_mapped:
+                reason = "序时账发生额未填写辅助核算。"
+            else:
+                reason = "序时账未提供辅助核算列，未核对辅助项目发生额。"
+            yield position, reason, None
+        for key in sorted(named | expected[code].keys()):
+            lines = expected[code].get(key, ())
+            source = amount_sides(ledger.data.tb, lines, "period_debit", "period_credit")
+            actual = amounts.get(key, (ZERO, ZERO))
+            where = position + (f" / 辅助明细 TB {lines[0]}" if lines else " / 未匹配辅助项目")
+            if not lines and not any(actual):
+                yield where, "序时账辅助项目在余额表无对应明细。", None
+            for a, b, side in zip(actual, source, ("借方", "贷方"), strict=True):
+                if a != b:
+                    yield where, f"辅助核算本期{side}与科目余额表不一致", a - b
+
+
+def turnover_issues(ledger, roots, *, aux_mapped=True):
     """Compare each GL side to TB at every observable level of the selected accounts."""
     roots = frozenset(roots) & ledger.current.roots.keys()
     controls = ledger.current.controls
     parents = ledger.parents
     debit, credit = defaultdict(Decimal), defaultdict(Decimal)
     postings_at_scope, postings_below = set(), set()
+    observed = defaultdict(lambda: defaultdict(lambda: [ZERO, ZERO]))
     # A more detailed GL code belongs to the nearest known TB account.
     scopes = {}
     for row in ledger.gl_rows(roots):
@@ -60,6 +98,9 @@ def turnover_issues(ledger, roots):
         credit[scope] += row.credit
         if row.debit != ZERO or row.credit != ZERO:
             postings_at_scope.add(scope)
+            amounts = observed[scope][row.aux_name]
+            amounts[0] += row.debit
+            amounts[1] += row.credit
 
     # Include TB accounts without any GL entries. An empty GL only reconciles to zero turnover.
     codes = {row.account_code for root in roots for _, row in ledger.members[root]}
@@ -86,3 +127,4 @@ def turnover_issues(ledger, roots):
         for expected, actual, side in zip(source, (debit[code], credit[code]), ("借方", "贷方"), strict=True):
             if actual != expected:
                 yield position, f"GL 全年{side}与 TB 本期发生额不一致", actual - expected
+    yield from auxiliary_issues(ledger, roots, observed, aux_mapped)

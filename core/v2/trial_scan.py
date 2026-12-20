@@ -1,7 +1,6 @@
-"""Read-only template inventory. Only the synthetic trial may use the native path."""
+"""Read-only template inventory. No native workbook execution or writing."""
 from collections import Counter
 from io import BytesIO
-from pathlib import Path
 import re
 import struct
 from zipfile import ZipFile
@@ -200,7 +199,6 @@ def metrics(items):
         "baseline": dict(Counter(i["baseline"] for i in items)),
         "pages": dict(Counter(s["role"] for i in items for s in i["sheets"])),
         "candidates": sum(any("inputs" in s for s in i["sheets"]) for i in items),
-        "native": sum(not i["risks"] and any("inputs" in s for s in i["sheets"]) for i in items),
         "blocked": dict(Counter(r for i in items if any("inputs" in s for s in i["sheets"]) for r in i["risks"])),
         "results": dict(Counter(s["reason"] for i in items for s in i["sheets"])),
         "scan_errors": dict(Counter(i["error"] for i in items if "error" in i)),
