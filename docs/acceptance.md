@@ -1,5 +1,141 @@
 # V2 最小闭环验收
 
+## 2026-12-20 通用蓝图与 V2 合计复核
+
+本轮在 Windows PowerShell、Python 3.12.16、已有虚拟环境中以公开代码和已知合成材料验收。以下为本轮结果，前次同日结果保留在下节。未运行原生 Excel、跨平台 CI、Linux 隔离冒烟或现场验收。
+
+### 支持范围与测试迁移
+
+移除五组绑定外部布局的蓝图、专用写入器、原生试填和对应命令，连同外部链接、固定模板摘要、旧格式输出分派、三组九份专用合成 CSV 及其独占的账龄和证券映射字段。未改动样例摘要白名单。兼容入口仅按科目选择，索引号只展示。四个批处理条目和独立单份应收条目解析后与基线逐项相等。缺少选中模板、未知类型或旧格式写入均停止。
+
+| 退出的测试组 | 接手时用例数 | 退出原因与保留的检查 |
+| --- | --- | --- |
+| 资金分段 | 7 | 固定小计、专用鉴别、原生扩行、特定空值错误豁免随入口删除。逐户借贷分边错挂、GL 缺少余额科目分别由通用发生额和 V2 输出测试核对。 |
+| 证券分段 | 2 | 专用分类及两段附表平移随布局删除。区域、授权列和跨表引用保留独立测试。 |
+| 票据分类 | 4 | 专用分类、准备与旧格式快照随写入器删除。将替换公式、改动人工区的回读拒绝断言迁移至 V2 输出测试。 |
+| 应收专用 | 3 | 专用索引、账龄证据与动态行退出。通用应收、往来归集和一分钱差异继续验证。 |
+| 预付专用 | 3 | 专用性质、分档、来源和扩行退出。保留独立辅助勾稽、精度及单区扩行试验。 |
+
+另将混合测试内的专用发布模拟改为未知科目和展示索引拒绝测试。原生批处理测试移除已退出布局的特定错误豁免，对所有入选通用科目要求公式扫描无错误。通用重算后端不可用时仍须完整生成待复核文件。V2 公式失败必须停止且无发布。
+
+静态分析保留 BIFF8 普通和共享公式、小计、滚转与跨页引用核查，补充 OOXML 公式坐标、清单和原文件不变断言。通用合成账套用于同名换码、固定行重排和贷方滚转。静态扫描、只读依赖分析和数据页、坐标写入的独立合成试验均不构成新的发布入口。
+
+### 命令与结果
+
+以下命令在项目根执行。A 为兼容与静态分析，B 为合计专项，C 为 V2 与合成试验，D 为全量。各组有重叠，不能相加。
+
+```powershell
+$env:PYTHONUTF8 = "1"
+$env:AUDIT_FLOW_TEST_NATIVE_EXCEL = "0"
+# A
+.\.venv\Scripts\python.exe -B -m unittest tests.test_pipeline tests.test_batch_workpapers tests.test_cli_cas tests.test_core tests.test_formula_integrity tests.test_run_lock tests.test_trial_mapping tests.test_turnover tests.test_workpaper_engines -v
+# B
+.\.venv\Scripts\python.exe -B -m unittest tests.test_p0_regressions.ReleaseTests.test_direct_total_cannot_omit_offsetting_amounts tests.test_p0_regressions.ReleaseTests.test_direct_total_omitting_zero_row_stops_demo_before_publication tests.test_p0_regressions.ReleaseTests.test_single_row_direct_total_with_spare_rows tests.test_p0_regressions.ReleaseTests.test_cross_sheet_guide_and_total_still_use_verified_detail -v
+# C
+.\.venv\Scripts\python.exe -B -m unittest tests.test_p0_regressions tests.test_v2_input tests.test_v2_output tests.test_v2_cleaning tests.test_v2_reporting tests.test_v2_boundary tests.test_v2_injector tests.test_v2_slot_writer -v
+# D
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
+git diff --check
+```
+
+| 组别 | 退出码 | 总计 / 通过 / 失败 / 错误 / 跳过 | 说明 |
+| --- | --- | --- | --- |
+| A | 0 | 92 / 89 / 0 / 0 / 3 | 未启动原生 Excel。额外验证不支持的命令和 XLS 文件在启动前拒绝 |
+| B | 0 | 4 / 4 / 0 / 0 / 0 | 拒绝漏零行、抵消行。单行、完整 SUM、跨表导引及合计正常回读 |
+| C | 0 | 49 / 49 / 0 / 0 / 0 | V2 输入、输出、边界、来源、勾稽、两项独立试验 |
+| D | 0 | 179 / 176 / 0 / 0 / 3 | 22.529 秒。两项批处理与一项单份写入因原生 Excel 守卫跳过 |
+| 差异检查 | 0 | 无空白错误 | 工作区换行符提示不影响检查结果 |
+
+合计反例使用实际导入、写入和暂存路径。借方两行分别为 50 和 0，只引用首行的合计在修复前导致演示错误返回 0，修复后返回 2，未发布正常或待复核批次，暂存已清理。期末三行为 150、0、−150 时，单独引用中间零值也会被拒绝，包括显式同表名、绝对地址和小写列号。单行同列直接引用可带空白预留行。跨表导引继续核对每行及合计缓存与独立控制数。
+
+中间执行记录如下，各次均未跳过失败断言或放宽发布条件。
+
+- A 初次退出 1。执行 22 项，19 通过、0 失败、3 跳过，另有 9 个测试类初始化错误。移除专用蓝图时一并移走了共享报告锚点。将原定义移到通用条目并逐项比对后，91 项中 87 通过、0 失败、1 错误、3 跳过，退出 1。重跑 88 通过、0 失败、0 错误、3 跳过，退出 0。
+- B 修复前两次各执行 4 项，2 通过、2 个用例失败、0 错误、0 跳过，退出 1。每次有 3 个子测试和 1 个独立用例报失败。初次抵消例引用位置与科目排序不符，校准到中间行并补齐上年零额后确认三种写法均会误放行。
+- C 前两次各 49 项，48 通过、0 失败、1 错误、0 跳过，均退出 1。A 的一次批次发布、C 的两次不同用例均在目录重命名时出现 Windows 拒绝访问（WinError 5）。原命令复测通过，原因待核。
+- D 在新增原生工作进程拒绝用例之前执行 178 项，174 通过、1 失败、0 错误、3 跳过，退出 1。兼容待复核批处理预期返回 1，实际返回 2，脱敏提示不足以确认根因。最终全量通过，未改发布逻辑来规避问题。
+
+### 本次演示与回读
+
+只读取本条命令返回的新合成目录。演示和回读均退出 0，五个文件、两个摘要、两页金额及五个门禁状态均通过。
+
+```powershell
+$demo = .\.venv\Scripts\python.exe -B run.py demo
+$demoCode = $LASTEXITCODE
+Write-Output "demo=$demoCode"
+if ($demoCode -ne 0) { exit $demoCode }
+$line = @($demo | Where-Object { $_ -like '合成演示 *' })
+if ($line.Count -ne 1) { throw 'missing fresh demo path' }
+$batch = $line[0].Substring(5)
+if ($batch -notmatch '^data[\\/]output[\\/]演示_[0-9a-f]{10}[\\/]批次_[0-9a-f]{12}$') { throw 'unexpected demo path' }
+.\.venv\Scripts\python.exe -B -c "from pathlib import Path;from hashlib import sha256;from openpyxl import load_workbook;batch=Path(r'$batch');assert {p.name for p in batch.iterdir() if p.is_file()}=={'输入.adapter.json','模板.afpack','校验值.txt','勾稽与来源.xlsx','001_底稿.xlsx'};checks=[line.split() for line in (batch/'校验值.txt').read_text(encoding='utf8').splitlines()];assert len(checks)==2 and {n for h,n in checks}=={'模板.afpack','输入.adapter.json'};assert all(sha256((batch/n).read_bytes()).hexdigest()==h for h,n in checks);book=load_workbook(batch/'001_底稿.xlsx',data_only=True);assert all([book[s][c].value for c in ('G3','G4','G5')]==[150,-150,0] for s in ('导引表','余额明细表'));book.close();report=load_workbook(batch/'勾稽与来源.xlsx',data_only=True);assert [c.value for c in report['勾稽结果']['B'][1:]]==['通过']*5;report.close();print('本次合成演示五文件、两摘要、两页金额与五道门禁回读通过')"
+Write-Output "readback=$LASTEXITCODE"
+```
+
+待验收范围包括原生 Windows 合成重算、跨平台回归、更多纯值导出变体、专用终端与独立离线 Linux 现场隔离。正式原创套件、模板包 v2 与复杂公式后端未交付。专用模板退出后不再对其声明任何写入、试填或原生验收能力。
+
+## 2026-12-20 恢复整改后的本地验收
+
+基于 `main` 的 `1aca8c0` 及尚未提交的工作区增量。Windows PowerShell，Python 3.12.16，已有虚拟环境。仅使用仓库公开代码、仓库合成样例及临时生成的合成文件。未安装依赖、联网、启动 Excel 或操作隔离部署。下方旧版验收记录保留作历史对照。
+
+### 命令与结果
+
+所有命令均在项目根目录执行。编号对应下表，重复执行仅用于验证增量与修复。编号 1、2、4、10 包含已退出的专用用例，仅保留历史统计。
+
+```powershell
+$env:PYTHONUTF8 = "1"
+$env:AUDIT_FLOW_TEST_NATIVE_EXCEL = "0"
+# 3
+.\.venv\Scripts\python.exe -B -m unittest tests.test_turnover tests.test_v2_input tests.test_v2_output tests.test_trial_mapping
+# 5
+.\.venv\Scripts\python.exe -B -m unittest tests.test_v2_reporting
+# 6
+.\.venv\Scripts\python.exe -B -m unittest tests.test_v2_input tests.test_v2_output tests.test_v2_reporting
+# 7
+.\.venv\Scripts\python.exe -B -m unittest tests.test_v2_cleaning -v
+# 8
+.\.venv\Scripts\python.exe -B -m unittest tests.test_v2_injector tests.test_v2_slot_writer -v
+# 9
+.\.venv\Scripts\python.exe -B -m unittest tests.test_pipeline.PipelineTest.test_missing_unselected_template_does_not_disable_catalog_or_bypass_selected_check tests.test_v2_cleaning.CleaningTest.test_auxiliary_multiple_sources_publish_and_round_trip tests.test_p0_regressions.ReleaseTests.test_restricted_and_approved_groups_side_by_side -v
+# 11
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
+# 12
+.\.venv\Scripts\python.exe -B run.py demo
+```
+
+| 编号 | 退出码 | 总计 / 通过 / 失败 / 错误 / 跳过 | 验证内容 |
+| --- | --- | --- | --- |
+| 1 | 0 | 94 / 90 / 0 / 0 / 4 | 暂停前临时蓝图夹具和兼容路径基线 |
+| 2 | 1 | 31 / 27 / 2 / 1 / 1 | 逐户核对产生新增差异，原有断言只统计科目级差异。补全原有断言的逐户期望后复测 |
+| 3 | 0 | 29 / 29 / 0 / 0 / 0 | 分边发生额与模板适配 |
+| 4 | 0 | 53 / 52 / 0 / 0 / 1 | 四项 P0 与现金、V2 回归 |
+| 5 | 0 | 2 / 2 / 0 / 0 / 0 | 101 条以上异常、展示数、凭证定位和文件序号 |
+| 6 | 0 | 10 / 10 / 0 / 0 / 0 | 版本 1 兼容与报告 |
+| 7 初次 | 1 | 10 / 9 / 0 / 1 / 0 | 多份独立辅助表的第二次读取误用了总账行号列表，行号一致性检查成功阻断 |
+| 7 修复后 | 0 | 10 / 10 / 0 / 0 / 0 | 按文件保存行号，复测两次读取、辅助控制数、清洗、GB18030 和受限 BIFF8 |
+| 8 | 0 | 4 / 4 / 0 / 0 / 0 | 标准数据页与单区坐标扩行的独立试验 |
+| 11 初次 | 0 | 185 / 181 / 0 / 0 / 4 | 补充最后三项用例之前的全量结果 |
+| 9 | 0 | 3 / 3 / 0 / 0 / 0 | 缺件按选择阻断、多文件辅助往返、未审与调整后并列 |
+| 10 最终聚焦 | 0 | 77 / 76 / 0 / 0 / 1 | 15.379 秒，跳过现金原生扩行 |
+| 11 最终全量 | 0 | 188 / 184 / 0 / 0 / 4 | 48.445 秒，无失败或错误 |
+| 12 | 0 | 合成批次成功 | 生成正常批次，未生成待复核批次 |
+
+附加回读仅针对本次演示命令打印的相对目录。在同一环境用下列等价命令复核，`$batch` 取该条演示输出的批次相对路径。已核实五个文件、两个摘要、两页期末金额与五道门禁，退出码 0。
+
+```powershell
+.\.venv\Scripts\python.exe -B -c "from pathlib import Path;from hashlib import sha256;from openpyxl import load_workbook;batch=Path(r'$batch');assert all((batch/f).is_file() for f in ('输入.adapter.json','模板.afpack','校验值.txt','勾稽与来源.xlsx','001_底稿.xlsx'));assert all(sha256((batch/name).read_bytes()).hexdigest()==h for h,name in (line.split() for line in (batch/'校验值.txt').read_text(encoding='utf8').splitlines()));book=load_workbook(batch/'001_底稿.xlsx',data_only=True);assert all([s['G3'].value,s['G4'].value,s['G5'].value]==[150,-150,0] for s in book.worksheets[:2]);book.close();report=load_workbook(batch/'勾稽与来源.xlsx',data_only=True);assert [c.value for c in report['勾稽结果']['B'][1:]]==['通过']*5;report.close();print('合成演示文件、摘要、导引及明细、五道门禁回读通过')"
+```
+
+### 通过与未验证的边界
+
+- `git diff --check` 退出 0，只有工作区换行符提示。复核时分支与提交未变，暂存区为空。暂停前 15 个已修改文件与 3 个未跟踪文件均保留，其中 13 个已修改文件内容不变，另 2 个测试文件在原有基础上补充验证。
+
+- 数据区合并、审定或调整分组误写、闲置公式和合计漏算均有不发布反例。辅助错户、缺列或缺项导致门禁 3 未通过并生成待复核批次。原表、控制数、分列差异、来源行与排除原因分别核对。
+- 默认守卫跳过 2 项批处理原生测试、1 项现金原生扩行和 1 项原生写入。兼容蓝图只保留公开配置。原生测试还须核实所需合法模板及环境，合成规划不能证明专用原件通过原生写入。项目根及测试目录未找到可选发布复测脚本 `test_audit_flow_release.py`。
+- 标准数据页与单区动态明细仅在临时合成副本验证简单引用和单列 SUM。未验证复杂公式、原生 Office 重算、正式模板包 v2、跨平台 CI、独立 Linux 现场隔离。不得据此用于真实项目。
+
+## 历史验收基线
+
 本轮仅交付数据安全、输入适配和输出适配。验收数据均为合成数据。公开基线为 [e710452](https://github.com/Luciusl66/audit-flow/commit/e710452e53419a8fb97f65dcbe430f2e4f0d40d7)。本地未发布的专用模板、账表及对应定制修改未并入公开版。
 
 | 项目 | 基线 | 本次 |
