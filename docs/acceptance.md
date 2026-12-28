@@ -1,5 +1,79 @@
 # V2 最小闭环验收
 
+## 2026-12-27 通用空表评审与项目回归
+
+本地 Excel 评审稿分为六册，共 93 张明细表、93 张导引表和 6 张总览。营业收入、营业成本分别列示。余额按借正贷负，损益按各表注明的方向列示。调整后金额仅供复核。未将空表和生成工具纳入仓库。以下为独立表格检查与项目回归，二者验收范围不同。
+
+- 六册重开后逐册用合成值在内存检查明细、导引、总览联动、缺失调整、明确零值、科目错配与金额精度。余额表另查一分钱滚转差额。抽查往来及费用表首末行、零基数、账龄与月度差额、独立控制数差一分钱。试填内容未保存。192 张表均核对工作表结构、公式引用、冻结窗格和错误值，成品压缩包与六册逐文件一致。首次用 Python 直接写压缩包被拒，改用 PowerShell 压缩后校验通过。
+- 工作簿含条件判断、条件汇总、下拉列表和条件格式，供独立 Excel 评审。未作为 V2 自动写入模板验收。当前受限公式引擎不支持这些工作簿。未运行原生 Excel、跨平台 CI 或离线 Linux 现场验收。
+
+Windows、PowerShell 7.7.1、Python 3.12.16，项目根目录合成回归命令如下。演示回读按下一节的完整命令，仅核本轮新合成批次。
+
+```powershell
+$env:PYTHONUTF8 = "1"
+$env:AUDIT_FLOW_TEST_NATIVE_EXCEL = "0"
+.\.venv\Scripts\python.exe -B -m unittest tests.test_v2_output tests.test_p0_regressions -v
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -B run.py demo
+git diff --check
+```
+
+| 范围 | 退出码 | 总计 / 通过 / 失败 / 错误 / 跳过 |
+| --- | --- | --- |
+| 输出与关键回归复测 | 0 | 25 / 25 / 0 / 0 / 0 |
+| 全量 | 0 | 179 / 176 / 0 / 0 / 3 |
+| 演示及回读 | 各 0 | 五件产物、两份摘要、导引和明细金额及五道门禁通过 |
+
+专项包含在全量中。跳过两项批处理和一项单份写入，原因是原生 Excel 开关关闭。
+
+## 2026-12-27 项目状态复核
+
+在 Windows、PowerShell 7.7.1、Python 3.12.16 的现有虚拟环境复测 `main` 的 `e38cca5`。仅用合成数据。下表两组测试有重叠。
+
+| 范围 | 退出码 | 总计 / 通过 / 失败 / 错误 / 跳过 |
+| --- | --- | --- |
+| V2 专项及独立试验 | 0 | 49 / 49 / 0 / 0 / 0 |
+| 全量 | 0 | 179 / 176 / 0 / 0 / 3 |
+
+原生 Excel 开关关闭，两项批处理、一项单份写入跳过。演示和回读各退出 0。五件产物、两份摘要、导引与余额明细的期末未审数和合计、五道勾稽均通过。全量中也验证了复用输入配置与模板包。历史 Windows 重命名拒绝访问和兼容批处理退出码异常本轮未复现，原因待核。未重跑跨平台 CI，未做独立离线 Linux 现场验收。正式套件、模板包 v2 及复杂公式重算仍待定。
+
+根目录命令如下。回读中的 `$batch` 仅取同一次演示成功返回的新合成批次相对路径，随机目录名省略。
+
+```powershell
+$env:PYTHONUTF8 = "1"
+$env:AUDIT_FLOW_TEST_NATIVE_EXCEL = "0"
+.\.venv\Scripts\python.exe -B -m unittest tests.test_p0_regressions tests.test_v2_input tests.test_v2_output tests.test_v2_cleaning tests.test_v2_reporting tests.test_v2_boundary tests.test_v2_injector tests.test_v2_slot_writer -v
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
+$demo = .\.venv\Scripts\python.exe -B run.py demo
+if ($LASTEXITCODE -ne 0) { throw '合成演示失败' }
+$line = @($demo | Where-Object { $_ -like '合成演示 *' })
+if ($line.Count -ne 1) { throw '未取得唯一合成路径' }
+$batch = $line[0].Substring(5)
+if ($batch -notmatch '^data[\\/]output[\\/]演示_[0-9a-f]{10}[\\/]批次_[0-9a-f]{12}$') { throw '合成路径异常' }
+@'
+from hashlib import sha256
+from pathlib import Path
+from sys import argv
+from openpyxl import load_workbook
+
+batch = Path(argv[1])
+assert {p.name for p in batch.iterdir()} == {
+    '输入.adapter.json', '模板.afpack', '校验值.txt', '勾稽与来源.xlsx', '001_底稿.xlsx'}
+checks = [s.split() for s in (batch / '校验值.txt').read_text(encoding='utf8').splitlines()]
+assert len(checks) == 2 and {n for h, n in checks} == {'模板.afpack', '输入.adapter.json'}
+assert all(sha256((batch / n).read_bytes()).hexdigest() == h for h, n in checks)
+book = load_workbook(batch / '001_底稿.xlsx', data_only=True)
+for sheet in ('导引表', '余额明细表'):
+    assert [book[sheet][c].value for c in ('G3', 'G4', 'G5')] == [150, -150, 0]
+book.close()
+report = load_workbook(batch / '勾稽与来源.xlsx', data_only=True)
+assert [c.value for c in report['勾稽结果']['B'][1:]] == ['通过'] * 5
+report.close()
+print('OK')
+'@ | .\.venv\Scripts\python.exe -B - $batch
+git diff --check
+```
+
 ## 2026-12-20 通用蓝图与 V2 合计复核
 
 本轮在 Windows PowerShell、Python 3.12.16、已有虚拟环境中以公开代码和已知合成材料验收。以下为本轮结果，前次同日结果保留在下节。未运行原生 Excel、跨平台 CI、Linux 隔离冒烟或现场验收。
