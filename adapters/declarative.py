@@ -20,6 +20,7 @@ ALIASES = HEADER_HINTS | {
     "期初余额": "opening", "期末余额": "closing", "期初方向": "open_side", "期末方向": "close_side",
     "期初余额方向": "open_side", "期末余额方向": "close_side", "借方": "debit", "贷方": "credit",
     "日期": "date", "凭证字号": "voucher_no", "摘要内容": "summary", "辅助项目": "aux_name",
+    "损益结转标记": "is_profit_close",
     "币种": "currency", "金额单位": "unit", "期间": "period", "会计年度": "period",
     "本期借方发生额": "period_debit", "本期贷方发生额": "period_credit",
     "借方发生额": "period_debit", "贷方发生额": "period_credit",
@@ -156,7 +157,8 @@ def propose(path, kind, layout="split", ask=None, *, clean=None, encoding=None, 
     generated = derived(kind, clean or {}, len(labels))
     needed = REQUIRED[kind] + (LAYOUTS[layout] if kind == "tb" else ())
     mapping = {}
-    for field in (*needed, "aux_name", "currency", "unit", "period", *(("summary",) if kind == "gl" else ())):
+    optional_gl = ("summary", "is_profit_close") if kind == "gl" else ()
+    for field in (*needed, "aux_name", "currency", "unit", "period", *optional_gl):
         if field in generated:
             continue
         choices = possible.get(field, [])
@@ -216,7 +218,7 @@ def check_profile(config, kinds):
             fields.update(LAYOUTS[config["layout"]])
         if source != kind:
             fields.add("aux_name")
-        allowed = fields | COMMON | ({"summary"} if kind == "gl" else set())
+        allowed = fields | COMMON | ({"summary", "is_profit_close"} if kind == "gl" else set())
         cols = spec["columns"]
         generated = derived(kind, spec.get("clean", {}), len(spec["headers"]))
         consumed = {i for indices in generated.values() for i in indices}
@@ -299,8 +301,12 @@ def convert(item, kind, cfg):
         day = date_value(day)
         require(day.year == cfg["year"], "序时账日期跨年。")
         voucher = item["voucher_no"]
+        flag = item.get("is_profit_close", "否")
+        if flag not in ("是", "否"):
+            raise ValueError
         return StandardGL(day, text_value(str(voucher) if type(voucher) is int else voucher),
-                          optional_text(item.get("summary")), code, aux_name=aux, **values)
+                          optional_text(item.get("summary")), code, aux_name=aux,
+                          is_profit_close=flag == "是", **values)
     name = text_value(item["account_name"])
     if kind == "prior":
         return StandardPriorTB(code, name, aux_name=aux or None, **values)
@@ -375,6 +381,11 @@ def adapt(paths, config):
                     "辅助余额缺少项目或与总账科目、层级、方向不匹配。")
             seen.add((code, row.aux_name))
             extra.append(row)
+    stages = {}
+    for row in normalized["gl"]:
+        key = row.date, row.voucher_no
+        require(stages.setdefault(key, row.is_profit_close) == row.is_profit_close,
+                "同一凭证损益结转标记不一致。")
     data = StandardData(tb + tuple(extra), normalized["gl"], normalized.get("prior"))
     validate(data)
     gl = config["tables"]["gl"]

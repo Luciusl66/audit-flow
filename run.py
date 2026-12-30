@@ -144,7 +144,7 @@ def generate(args):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    if argv and argv[0] in {"demo", "workspace"}:
+    if argv and argv[0] in {"demo", "demo-suite", "workspace"}:
         from core.v2.cli import main as workflow
         return workflow(argv)
     if argv and argv[0] == "profile":

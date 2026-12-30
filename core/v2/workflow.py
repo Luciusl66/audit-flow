@@ -18,6 +18,9 @@ from core.v2.boundary import digest, entries, local, require
 from core.v2.model import paper, preflight
 from core.v2.report_items import aggregate, by_name
 from core.v2.templates import C, analyze, render, sources
+from core.v2.suite import SuitePlan
+from core.v2.catalog import ITEMS
+from core.v2.suite_writer import publish_suite
 
 
 def encode(data):
@@ -90,7 +93,19 @@ def table(sheet, rows):
     sheet.auto_filter.ref = sheet.dimensions
 
 
-def report(path, imported, gates, audit, ledger, cfg):
+def profit_sources(ledger, imported, plan):
+    yield ("报表项目", "一级科目", "凭证科目", "辅助核算", "序时账原行", "月份", "发生额口径", "借方", "贷方")
+    for line, tx in zip(imported.lines["gl"], ledger.data.gl, strict=True):
+        root = ledger.owner(tx.account_code)
+        if root not in plan.mapping["roots"]:
+            continue
+        name = plan.mapping["roots"][root][1]
+        if ITEMS[name].profit:
+            yield (name, root, tx.account_code, tx.aux_name or None, line, tx.date.month,
+                   "剔除损益结转" if tx.is_profit_close else "本期发生", tx.debit, tx.credit)
+
+
+def report(path, imported, gates, audit, ledger, cfg, suite=None):
     book = Workbook()
     book.active.title = "勾稽结果"
     table(book.active, [("检查", "状态", "核对范围", "异常总数", "展示异常数", "截断提示"),
@@ -115,6 +130,8 @@ def report(path, imported, gates, audit, ledger, cfg):
         if k.startswith("aux_tb"):
             offset += len(lines)
     table(book.create_sheet("来源行列"), refs)
+    if suite:
+        table(book.create_sheet("损益来源"), profit_sources(ledger, imported, suite))
     table(book.create_sheet("金额守恒"), [("来源", "字段", "独立控制数", "标准合计"),
           *((k, name, total, sum(getattr(r, name) for r in rows))
             for k, rows in imported.source_rows.items()
@@ -129,13 +146,17 @@ def run(root, paths, cfg, payload, *, confirmed_digests=None):
     imported = adapt(paths, cfg)
     require(confirmed_digests is None or imported.digests == confirmed_digests, "预览后账表发生变化，请重新确认。")
     ledger, gates = preflight(imported, cfg["complete"])
-    books, skipped = unpack(payload)
+    suite = isinstance(payload, SuitePlan)
+    books, skipped = ([], []) if suite else unpack(payload)
     audit = [(i, "整本", note) for i, note in skipped]
     covered = set()
     with TemporaryDirectory(dir=root, prefix=".stage-") as tmp:
         stage = Path(tmp)
         batch = stage / "batch"
         batch.mkdir()
+        if suite:
+            audit = publish_suite(batch, stage, ledger, imported, payload, gates, cfg)
+            covered.update(ledger.current.roots)
         for output_no, (b, blob) in enumerate(books, 1):
             i = int(b["key"].removesuffix(".xlsx"))
             plan = b["plan"]
@@ -162,11 +183,14 @@ def run(root, paths, cfg, payload, *, confirmed_digests=None):
         for code in ledger.current.roots.keys() - covered:
             gates[1].add(code, "未纳入所选底稿", warning=True)
         passed = gates_passed(gates)
-        report(batch / "勾稽与来源.xlsx", imported, gates, audit, ledger, cfg)
+        report(batch / "勾稽与来源.xlsx", imported, gates, audit, ledger, cfg, payload if suite else None)
         require(len(encode(cfg)) <= 2_000_000, "配置过大。")
         (batch / "输入.adapter.json").write_bytes(encode(cfg))
-        (batch / "模板.afpack").write_bytes(payload)
-        (batch / "校验值.txt").write_text(digest(payload) + "  模板.afpack\n"
+        name = "通用映射.json" if suite else "模板.afpack"
+        content = encode(payload.mapping) if suite else payload
+        require(not suite or len(content) <= 2_000_000, "通用映射过大。")
+        (batch / name).write_bytes(content)
+        (batch / "校验值.txt").write_text(digest(content) + f"  {name}\n"
                                           + digest(encode(cfg)) + "  输入.adapter.json\n", encoding="utf8")
         dest = root / (("批次_" if passed else "待复核_") + uuid4().hex[:12])
         for number, gate in enumerate(gates, 1):

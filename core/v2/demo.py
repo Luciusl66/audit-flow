@@ -2,7 +2,9 @@
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 
-from adapters.declarative import propose
+from adapters.declarative import adapt, propose
+from core.accounts import Ledger
+from core.v2.suite import SuitePlan, propose_suite
 from core.v2.workflow import import_pack, run
 
 
@@ -53,3 +55,30 @@ def demo(root):
     template(root / "示例.xlsx")
     pack = import_pack(root, ["示例.xlsx"], lambda *_: "ALL")
     return run(root, paths, cfg, pack)
+
+
+def suite_data(folder):
+    paths, cfg = setup(folder)
+    with paths["tb"].open("a", encoding="utf8") as tb:
+        tb.write("1122,应收账款,1,借,0,0,100,0,100,0\n"
+                 "112201,合成往来甲,2,借,0,0,60.01,0,60.01,0\n"
+                 "112202,合成往来乙,2,借,0,0,39.99,0,39.99,0\n"
+                 "1601,固定资产,1,借,0,0,40,0,40,0\n"
+                 "2202,应付账款,1,贷,0,0,0,40,0,40\n"
+                 "2501,长期借款,1,贷,0,0,0,20,0,20\n"
+                 "1001,库存现金,1,借,0,0,20,10,10,0\n"
+                 "6001,主营业务收入,1,贷,0,0,0,100,0,100\n"
+                 "6601,销售费用,1,借,0,0,10,0,10,0\n")
+    with paths["gl"].open("a", encoding="utf8") as gl:
+        gl.write("02,2025/03/01,112201,60.01,0\n02,2025/03/01,112202,39.99,0\n"
+                 "02,2025/03/01,6001,0,100\n03,2025/04/01,1601,40,0\n03,2025/04/01,2202,0,40\n"
+                 "04,2025/05/01,1001,20,0\n04,2025/05/01,2501,0,20\n"
+                 "05,2025/06/01,6601,10,0\n05,2025/06/01,1001,0,10\n")
+    return paths, cfg
+
+
+def demo_suite(root):
+    paths, cfg = suite_data(root)
+    sample = adapt(paths, cfg)
+    mapping = propose_suite(Ledger(sample.data), lambda *_: None)
+    return run(root, paths, cfg, SuitePlan(mapping), confirmed_digests=sample.digests)

@@ -1,5 +1,94 @@
 # V2 最小闭环验收
 
+## 2026-12-30 六册自动填报推送前复验
+
+Windows、PowerShell 7.7.1、Python 3.12.16。在项目根目录使用合成数据复验，未开启原生 Excel。两次演示的回读命令同下节，仅取本轮两条命令各自返回的新批次路径。跨平台 CI 另查推送后的运行结果，未执行独立离线 Linux 现场验收。
+
+```powershell
+$env:PYTHONUTF8 = "1"
+$env:AUDIT_FLOW_TEST_NATIVE_EXCEL = "0"
+.\.venv\Scripts\python.exe -B -m unittest tests.test_v2_suite tests.test_v2_output tests.test_p0_regressions tests.test_v2_cleaning -v 2>&1 | Where-Object {$_ -notmatch ' \.\.\. ok$'}
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v 2>&1 | Where-Object {$_ -notmatch ' \.\.\. ok$'}
+.\.venv\Scripts\python.exe -B run.py demo
+.\.venv\Scripts\python.exe -B run.py demo-suite
+git diff --check
+git diff --cached --check
+```
+
+| 范围 | 退出码 | 总计 / 通过 / 失败 / 错误 / 跳过 |
+| --- | --- | --- |
+| 六册及相关专项 | 0 | 44 / 44 / 0 / 0 / 0 |
+| 全量 | 0 | 187 / 184 / 0 / 0 / 3 |
+| 两次演示、回读和差异检查 | 各 0 | 外部模板 3 页，六册 192 页。各批次文件数、两个摘要、公式缓存、抽核金额及五道门禁均通过 |
+
+专项包含在全量中。两项批处理和一项单份写入因原生 Excel 测试开关关闭而跳过。
+
+## 2026-12-28 六册自动填报本地验收
+
+Windows PowerShell 7.7.1、Python 3.12.16、已有虚拟环境。使用合成账表在项目根目录执行。测试覆盖 93 项逐项非零发生额、上下级与辅助去重、跨表合计和缓存、映射复用与拒绝、损益结转及月度、缺失上年、分列一分钱差异待复核，以及末册公式改常量后全批不发布、清除暂存。
+
+```powershell
+$env:PYTHONUTF8 = "1"
+$env:AUDIT_FLOW_TEST_NATIVE_EXCEL = "0"
+.\.venv\Scripts\python.exe -B -m unittest tests.test_v2_suite -v
+.\.venv\Scripts\python.exe -B -m unittest tests.test_v2_suite tests.test_v2_output tests.test_p0_regressions tests.test_v2_cleaning -v
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -B run.py demo
+.\.venv\Scripts\python.exe -B run.py demo-suite
+git diff --check
+```
+
+| 范围 | 退出码 | 总计 / 通过 / 失败 / 错误 / 跳过 |
+| --- | --- | --- |
+| 六册初测 | 1 | 6 / 5 / 1 / 0 / 0 |
+| 六册及相关专项 | 0 | 44 / 44 / 0 / 0 / 0 |
+| 全量 | 0 | 187 / 184 / 0 / 0 / 3 |
+| 外部模板演示、内置六册演示、回读、差异检查 | 各 0 | 旧演示 5 件，新演示 10 件。两份报告各 5 道门禁通过 |
+
+首次六册演示退出 2。内存遍历创建了左上角空白格，保存后首个实际单元格与内存维度起点不同。改为核对末行、末列、冻结位置及逐格内容并保留合并、可见性和公式缓存检查，复测退出 0。初测断言预期“跳过”，按既有报告状态“未执行”订正并增加全目录及辅助明细测试。未运行原生 Excel，两个批处理和一个单份测试跳过。跨平台 CI 结果未核，未进行现场 Linux 验收。未验收评审版复杂公式、跨项目分摊或真实数据。
+
+回读只使用这次两条命令输出的新合成批次目录。以下 `$demoBatch`、`$suiteBatch` 分别取其相对路径，省略随机路径。
+
+```powershell
+@'
+from contextlib import closing
+from pathlib import Path
+from sys import argv
+from hashlib import sha256
+from openpyxl import load_workbook
+for i, batch in enumerate(map(Path, argv[1:])):
+    books = sorted(batch.glob("[1-6]_*.xlsx" if i else "001_*.xlsx"))
+    assert len(books) == (6 if i else 1)
+    assert len(list(batch.iterdir())) == len(books)+4
+    hashes = [r.split() for r in (batch/"校验值.txt").read_text(encoding="utf8").splitlines()]
+    assert len(hashes) == 2
+    for h, n in hashes:
+        assert n in ("模板.afpack", "通用映射.json", "输入.adapter.json")
+        assert sha256((batch/n).read_bytes()).hexdigest() == h
+    with closing(load_workbook(batch/"勾稽与来源.xlsx", data_only=True)) as rep:
+        assert [c.value for c in rep["勾稽结果"]["B"][1:]] == ["通过"]*5
+    count = 0
+    for file in books:
+        with closing(load_workbook(file)) as book, closing(load_workbook(file, data_only=True)) as data:
+            count += len(book.sheetnames)
+            for sheet in book:
+                for row in sheet:
+                    for c in row:
+                        if c.data_type == "f":
+                            assert type(data[sheet.title][c.coordinate].value) in (float,int)
+                        assert c.data_type != "e"
+            if not i:
+                assert all(data[s]["G3"].value == 150 for s in ["导引表","余额明细表"])
+            elif file == books[0]:
+                assert data.active["H6"].value == 160 and data.active["H9"].value == 100
+                assert data["04 应收账款明细表"]["I7"].value == 60.01
+            elif file == books[-1]:
+                assert data.active["E6"].value == 100 and data["04 销售费用明细表"]["V7"].value == 10
+    assert count == (192 if i else 3)
+    print("OK",len(books),count)
+'@ | .\.venv\Scripts\python.exe -B - $demoBatch $suiteBatch
+```
+
 ## 2026-12-27 通用空表评审与项目回归
 
 本地 Excel 评审稿分为六册，共 93 张明细表、93 张导引表和 6 张总览。营业收入、营业成本分别列示。余额按借正贷负，损益按各表注明的方向列示。调整后金额仅供复核。未将空表和生成工具纳入仓库。以下为独立表格检查与项目回归，二者验收范围不同。

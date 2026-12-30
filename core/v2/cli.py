@@ -8,7 +8,10 @@ from adapters.declarative import NAMES, adapt, propose, check_profile, table_spe
 from core.workbook_text import FIELD_LABELS
 from core.schema import AuditError
 from core.v2.boundary import ROOT, local, protected_root, read_json, require
-from core.v2.demo import demo
+from core.accounts import Ledger
+from core.v2.demo import demo, demo_suite
+from core.v2.catalog import ITEMS
+from core.v2.suite import SuitePlan, propose_suite, validate_suite
 from core.v2.workflow import import_pack, run, unpack
 from core.v2.templates import LABELS
 from core.v2.report_items import COMPONENTS, binding, identity
@@ -65,8 +68,9 @@ def propose_v2(root, path, kind, layout):
     return propose(path, kind, layout, ask, clean=clean, encoding=encoding, presets=True)
 
 
-def preview(paths, cfg):
-    sample = adapt(paths, cfg)
+def preview(paths, cfg, *, sample=None):
+    if sample is None:
+        sample = adapt(paths, cfg)
     for source, rows in sample.source_rows.items():
         count, totals = sample.controls[source]
         print(source, "有效行", count, "排除行", len(sample.excluded[source]))
@@ -75,6 +79,27 @@ def preview(paths, cfg):
                                                    if v is not None and v != "" and k != "is_profit_close"))
         print("独立控制数（元）", "，".join(f"{FIELD_LABELS[k]} {v:.2f}" for k, v in totals.items()))
     return sample.digests
+
+
+def confirm_suite(root, sample, cfg):
+    ledger = Ledger(sample.data)
+
+    def select(line, options):
+        print("标准余额表行", line, "可选项目", "、".join(options or ITEMS))
+        return ask("核对原表后输入唯一报表项目全名，无法整体归属时取消")
+
+    saved = ask("通用映射 JSON 相对路径，首次使用请留空")
+    mapping = read_json(local(root, saved)) if saved else propose_suite(ledger, select)
+    validate_suite(ledger, mapping)
+    for code in ledger.current.roots:
+        line = ledger.by_code[code][0][0]
+        print("余额表原行", sample.lines["tb"][line-2], "归入", mapping["roots"][code][1])
+    if any(ITEMS[item].profit for _, item in mapping["roots"].values()):
+        marked = "is_profit_close" in cfg["tables"]["gl"]["columns"]
+        question = "已核实每张凭证的损益结转标记" if marked else "序时账未标记，确认不含损益结转凭证"
+        require(yes(question), "请在序时账增加损益结转标记列，整张凭证一致填是或否。")
+    require(yes("确认全部一级科目归属、借正贷负及损益方向，生成六册未审底稿"), "未确认六册映射。")
+    return SuitePlan(mapping)
 
 
 def wizard(root):
@@ -121,10 +146,13 @@ def wizard(root):
             print("清洗规则（列从 0 起）", spec["clean"])
         for k, i in spec["columns"].items():
             print(f"  {NAMES.get(k, k)} ← 第 {i+1} 列  {safe_label(spec['headers'][i])}")
-    digests = preview(paths, cfg)
+    sample = adapt(paths, cfg)
+    digests = preview(paths, cfg, sample=sample)
     require(yes("已对照原表合计核对控制数、排除行、映射、期间、单位、科目层级、方向及辅助口径"), "未确认输入。")
-    pack_name = ask("已有模板包路径，新建请留空")
-    if pack_name:
+    pack_name = ask("内置六册填 通用，已有模板包填路径，新建外部模板包请留空")
+    if pack_name == "通用":
+        payload = confirm_suite(root, sample, cfg)
+    elif pack_name:
         path = local(root, pack_name)
         require(path.stat().st_size <= 110_000_000)
         payload = path.read_bytes()
@@ -141,8 +169,8 @@ def wizard(root):
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(description="demo 生成合成演示，workspace 仅供专用隔离环境。")
-    parser.add_argument("mode", choices=("demo", "workspace"))
+    parser = argparse.ArgumentParser(description="demo-suite 演示通用六册，demo 演示外部模板，workspace 仅供专用隔离环境。")
+    parser.add_argument("mode", choices=("demo", "demo-suite", "workspace"))
     if len(argv) != 1 and "--help" not in argv and "-h" not in argv:
         print("参数无效。请用 --help。", file=sys.stderr)
         return 2
@@ -150,11 +178,12 @@ def main(argv):
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", UserWarning)
-            if args.mode == "demo":
+            if args.mode in ("demo", "demo-suite"):
                 output = local(ROOT, "data/output")
                 folder = output / ("演示_" + uuid4().hex[:10])
                 folder.mkdir()
-                destination, passed = demo(folder)
+                generate = demo_suite if args.mode == "demo-suite" else demo
+                destination, passed = generate(folder)
                 print("合成演示", destination.relative_to(ROOT))
             else:
                 destination, passed = wizard(protected_root())
